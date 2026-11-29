@@ -66,6 +66,8 @@ uniform int   IsEffect;
 uniform float Mix;
 uniform vec2  ClipScale;   //the input's used fraction of its texture (FFGL hardware padding)
 uniform sampler2D Clip;
+uniform sampler2D ShowerPieces;//the shower's pieces, premultiplied linear (the source's, when ShowerOver)
+uniform int   ShowerOver;  //1: the source composes the shower over its game here
 uniform int   TestFlat;    //jptest: no lighting, no glass, no lamps
 
 //= mirrored in Maths.h, Pcg(). Integer only: the same on every GPU.
@@ -230,7 +232,11 @@ vec4 backdrop( vec2 p )
 }
 
 //Every game ends here: its premultiplied linear picture, over the clip on the
-//effect, to display values.
+//effect, to display values. Resolume hands an effect its clip premultiplied
+//and takes its output premultiplied; it reads a SOURCE's output as STRAIGHT
+//alpha, so the source's is made straight here (up to 0.2.0 it wrote
+//premultiplied, and every part-covered edge -- of a wheel, a ball, a chip --
+//came out darker by its own coverage).
 vec4 finish( vec4 game )
 {
 	if( IsEffect == 1 )
@@ -247,7 +253,17 @@ vec4 finish( vec4 game )
 		return vec4( toDisplay( straight ) * mixed.a, mixed.a );
 	}
 	vec3 straight = game.a > 0.0 ? game.rgb / game.a : vec3( 0.0 );
-	return vec4( toDisplay( straight ) * game.a, game.a );
+	if( ShowerOver == 1 )
+	{
+		//The shower over the game in display values, premultiplied -- what the
+		//Over's composite pass blends onto its frame -- before it is made
+		//straight, so a piece's edge is straight too.
+		vec4 s      = texture( ShowerPieces, uv );
+		vec3 pieces = s.a > 0.0 ? s.rgb / s.a : vec3( 0.0 );
+		vec4 shown  = vec4( toDisplay( pieces ), 1.0 ) * s.a + vec4( toDisplay( straight ) * game.a, game.a ) * ( 1.0 - s.a );
+		return shown.a > 0.0 ? vec4( shown.rgb / shown.a, shown.a ) : vec4( 0.0 );
+	}
+	return game.a > 0.0 ? vec4( toDisplay( straight ), game.a ) : vec4( 0.0 );
 }
 )";
 

@@ -36,8 +36,9 @@
 #
 # Flags follow CMakeLists.txt's Release build: -O3 -DNDEBUG, with Physics,
 # Craps, Roulette, MoneyWheel, Lottery and Shower at -O2 as the plugin measures
-# them. There are no threads: the plugin plans on a worker (std::async), and
-# the page switches on its synchronous planning instead (glue.cpp says why).
+# them. There are no threads: the plugin plans on a worker thread of its own
+# (PlanWorker, started by the first play it plans, so never here), and the
+# page switches on its synchronous planning instead (glue.cpp says why).
 # WebAssembly has no fused multiply-add, so where clang fuses one on arm64 the
 # browser rounds twice: the same Seed draws the same RESULTS everywhere (an
 # integer PRNG), but a spin's path can differ from the plugin's on a Mac -- as
@@ -92,6 +93,7 @@ for name in $SDK_SOURCES; do
 done
 compile demo/wasm/glue.cpp -O3 "${SDK_PLATFORM[@]}"
 compile demo/wasm/gl_shim.cpp -O3
+compile demo/wasm/arena_presets_stub.cpp -O3
 
 LINK=(
 	-O3
@@ -115,7 +117,7 @@ LINK=(
 	for name in $PLUGIN_SOURCES; do shasum -a 256 "source/$name.cpp"; done
 	for header in source/*.h external/stb/*.h; do shasum -a 256 "$header"; done
 	for name in $SDK_SOURCES; do shasum -a 256 "$SDK/$name.cpp"; done
-	shasum -a 256 demo/wasm/glue.cpp demo/wasm/gl_shim.cpp demo/tools/build-wasm.sh
+	shasum -a 256 demo/wasm/glue.cpp demo/wasm/gl_shim.cpp demo/wasm/arena_presets_stub.cpp demo/tools/build-wasm.sh
 	shasum -a 256 demo/jackpot-core.js demo/jackpot-core.wasm
 } > demo/wasm/inputs.sha256
 

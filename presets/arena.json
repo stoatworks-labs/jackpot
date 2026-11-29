@@ -1,0 +1,240 @@
+{
+  "SW Jackpot": {
+    "kind": "source",
+    "uid": "JP01",
+    "keep": [
+      "Game",
+      "Spin Time",
+      "Land On",
+      "Result",
+      "Fixed Number",
+      "Seed",
+      "Auto Play",
+      "Interval",
+      "Reels",
+      "Strip",
+      "Blur",
+      "Reel Bounce",
+      "Wheel",
+      "Rotor Speed",
+      "Deflectors",
+      "Clapper",
+      "Segments",
+      "Lines",
+      "Short File",
+      "Pyramids",
+      "Puck",
+      "Balls",
+      "Draw",
+      "Air",
+      "Font",
+      "Zoom"
+    ],
+    "presets": [
+      {
+        "name": "Classic Casino",
+        "params": {
+          "Backdrop": "Felt",
+          "Felt Colour": 0.04,
+          "Felt_Green": 0.36,
+          "Felt_Blue": 0.18,
+          "Accent Colour": 0.66,
+          "Accent_Green": 0.05,
+          "Accent_Blue": 0.07,
+          "Lights": 0.8,
+          "Display": true,
+          "Light Angle": 0.375,
+          "Tilt": 0.5,
+          "Symbols": "Fruit",
+          "Shower": "On Win",
+          "Pattern": "Fountain",
+          "Pieces": "Chips",
+          "Amount": 0.45,
+          "Piece Size": 0.477,
+          "Pile": true
+        }
+      },
+      {
+        "name": "High Roller Gold",
+        "params": {
+          "Backdrop": "Dark",
+          "Felt Colour": 0.3,
+          "Felt_Green": 0.02,
+          "Felt_Blue": 0.05,
+          "Accent Colour": 0.85,
+          "Accent_Green": 0.62,
+          "Accent_Blue": 0.12,
+          "Lights": 1.0,
+          "Display": true,
+          "Symbols": "Sevens and Bars",
+          "Shower": "On Win",
+          "Pattern": "Pour",
+          "Pieces": "Coins",
+          "Amount": 0.6,
+          "Piece Size": 0.6,
+          "Pile": true
+        }
+      },
+      {
+        "name": "Midnight Blue",
+        "params": {
+          "Backdrop": "Felt",
+          "Felt Colour": 0.02,
+          "Felt_Green": 0.1,
+          "Felt_Blue": 0.32,
+          "Accent Colour": 0.7,
+          "Accent_Green": 0.74,
+          "Accent_Blue": 0.82,
+          "Lights": 0.5,
+          "Light Angle": 0.625,
+          "Tilt": 0.7,
+          "Shower": "On Jackpot",
+          "Pattern": "Rain",
+          "Pieces": "Chips",
+          "Amount": 0.35,
+          "Pile": true
+        }
+      },
+      {
+        "name": "Cash Rain Overlay",
+        "params": {
+          "Backdrop": "None",
+          "Display": false,
+          "Shower": "Always",
+          "Pattern": "Rain",
+          "Pieces": "Coins",
+          "Amount": 0.3,
+          "Piece Size": 0.4,
+          "Pile": false
+        }
+      },
+      {
+        "name": "Neon Burst",
+        "params": {
+          "Backdrop": "Dark",
+          "Felt Colour": 0.02,
+          "Felt_Green": 0.25,
+          "Felt_Blue": 0.35,
+          "Accent Colour": 0.95,
+          "Accent_Green": 0.1,
+          "Accent_Blue": 0.75,
+          "Lights": 1.0,
+          "Light Angle": 0.25,
+          "Shower": "On Win",
+          "Pattern": "Burst",
+          "Pieces": "Mixed",
+          "Amount": 0.8,
+          "Piece Size": 0.35,
+          "Pile": true
+        }
+      }
+    ]
+  },
+  "SW Jackpot Over": {
+    "kind": "effect",
+    "uid": "JP02",
+    "keep": [
+      "Game",
+      "Spin Time",
+      "Land On",
+      "Result",
+      "Fixed Number",
+      "Seed",
+      "Auto Play",
+      "Interval",
+      "Reels",
+      "Strip",
+      "Blur",
+      "Reel Bounce",
+      "Wheel",
+      "Rotor Speed",
+      "Deflectors",
+      "Clapper",
+      "Segments",
+      "Lines",
+      "Short File",
+      "Pyramids",
+      "Puck",
+      "Balls",
+      "Draw",
+      "Air",
+      "Font",
+      "Zoom",
+      "Mix",
+      "Opacity"
+    ],
+    "presets": [
+      {
+        "name": "Table Over Clip",
+        "params": {
+          "Backdrop": "None",
+          "Display": true,
+          "Lights": 0.8,
+          "Shower": "On Win",
+          "Pattern": "Fountain",
+          "Pieces": "Chips",
+          "Amount": 0.45,
+          "Pile": true
+        }
+      },
+      {
+        "name": "Clip Jackpot",
+        "params": {
+          "Symbols": "Clip",
+          "Backdrop": "Dark",
+          "Accent Colour": 0.85,
+          "Accent_Green": 0.62,
+          "Accent_Blue": 0.12,
+          "Shower": "On Jackpot",
+          "Pattern": "Burst",
+          "Pieces": "Coins",
+          "Amount": 0.7
+        }
+      },
+      {
+        "name": "Cash Rain Over",
+        "params": {
+          "Backdrop": "None",
+          "Display": false,
+          "Shower": "Always",
+          "Pattern": "Rain",
+          "Pieces": "Coins",
+          "Amount": 0.3,
+          "Piece Size": 0.4,
+          "Pile": false
+        }
+      },
+      {
+        "name": "Gold Shower Over",
+        "params": {
+          "Backdrop": "None",
+          "Display": true,
+          "Accent Colour": 0.85,
+          "Accent_Green": 0.62,
+          "Accent_Blue": 0.12,
+          "Lights": 1.0,
+          "Shower": "On Win",
+          "Pattern": "Pour",
+          "Pieces": "Coins",
+          "Amount": 0.6,
+          "Piece Size": 0.6,
+          "Pile": true
+        }
+      },
+      {
+        "name": "Neon Over",
+        "params": {
+          "Backdrop": "None",
+          "Accent Colour": 0.95,
+          "Accent_Green": 0.1,
+          "Accent_Blue": 0.75,
+          "Shower": "On Win",
+          "Pattern": "Burst",
+          "Pieces": "Mixed",
+          "Amount": 0.8,
+          "Piece Size": 0.35
+        }
+      }
+    ]
+  }
+}

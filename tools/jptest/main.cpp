@@ -14,6 +14,7 @@
         jptest --film N                            N frames, raw RGBA on stdout
         jptest --pipe                              raw frames in (Over), raw frames out
         jptest --offline                           the checks that need no GL context (CI)
+        jptest --film N --repeat 3 --host-ms       every instant drawn three times, in milliseconds, as Resolume does
 
     `--script` is the fleet's cue format: `frame  Parameter Name  value` lines,
     held before the first key and after the last, linearly interpolated
@@ -39,10 +40,13 @@
 
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
+#include <pthread/introspection.h>
+#include <sys/stat.h>
 #include <zlib.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -54,6 +58,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
@@ -359,6 +364,15 @@ struct Rig
 	int frame            = 0;
 	double fps           = 60.0;
 	double clockOffset   = 0.0;
+	/// Draws per instant, at the same host time: Resolume draws each instant
+	/// two or more times (output, preview, thumbnails). --repeat N.
+	int repeats = 1;
+	/// SetTime in milliseconds, as Resolume sends them, on a large base, and
+	/// the unit left for the plugin to vote on against a wall clock the rig
+	/// drives (each frame's first draw on the frame, its repeats 0.3 ms after
+	/// one another). Otherwise the rig sends seconds and forces the unit.
+	/// --host-ms.
+	bool hostMilliseconds = false;
 
 	ProcessOpenGLStruct process    = {};
 	FFGLTextureStruct inputStruct  = {};
@@ -380,19 +394,24 @@ struct Rig
 			glDeleteTextures( 1, &sourceTexture );
 	}
 
-	bool Init( int w, int h, const Floats* picture = nullptr )
+	/// `afterInitGL`, if given, runs straight after the plugin's InitGL, before
+	/// the rig touches any GL state of its own (`--glstate`).
+	bool Init( int w, int h, const Floats* picture = nullptr, const std::function< void() >& afterInitGL = {} )
 	{
 		width  = w;
 		height = h;
 		FFGLViewportStruct viewport = {};
 		viewport.width              = static_cast< FFUInt32 >( width );
 		viewport.height             = static_cast< FFUInt32 >( height );
-		if( plugin.InitGL( &viewport ) != FF_SUCCESS )
+		const FFResult initialised  = plugin.InitGL( &viewport );
+		if( afterInitGL )
+			afterInitGL();
+		if( initialised != FF_SUCCESS )
 		{
 			std::fprintf( stderr, "InitGL failed -- see ~/Library/Logs/jackpot for why\n" );
 			return false;
 		}
-		plugin.SetClockScaleForTest( 1.0 );
+		plugin.SetClockScaleForTest( hostMilliseconds ? 0.0 : 1.0 );
 
 		outputTexture = makeTexture( width, height, nullptr );
 		glGenFramebuffers( 1, &outputFBO );
@@ -463,16 +482,25 @@ struct Rig
 		for( int i = 0; i < frames; ++i )
 		{
 			const double seconds = clockOffset + static_cast< double >( frame ) / fps;
-			plugin.SetTime( seconds );
 			++frame;
-			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
-			glViewport( 0, 0, width, height );
-			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-			glClear( GL_COLOR_BUFFER_BIT );
-			if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+			for( int r = 0; r < std::max( repeats, 1 ); ++r )
 			{
-				std::fprintf( stderr, "ProcessOpenGL failed\n" );
-				return false;
+				if( hostMilliseconds )
+				{
+					plugin.SetWallClockForTest( seconds + r * 0.0003 );
+					plugin.SetTime( ( 88113.55 + seconds ) * 1000.0 );
+				}
+				else
+					plugin.SetTime( seconds );
+				glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+				glViewport( 0, 0, width, height );
+				glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+				glClear( GL_COLOR_BUFFER_BIT );
+				if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+				{
+					std::fprintf( stderr, "ProcessOpenGL failed\n" );
+					return false;
+				}
 			}
 		}
 		return true;
@@ -595,9 +623,11 @@ bool applySetting( JackpotPlugin& plugin, const std::string& assignment, std::st
 
 /// --pipe and --film. Raw RGBA, top row first, on the synthetic 60 fps clock.
 int runPipe( bool effect, int width, int height, const std::string& scriptPath, int filmFrames,
-             const std::vector< std::string >& settings, const std::vector< int >& plays )
+             const std::vector< std::string >& settings, const std::vector< int >& plays, int repeats, bool hostMilliseconds )
 {
 	Rig rig( effect );
+	rig.repeats          = repeats;
+	rig.hostMilliseconds = hostMilliseconds;
 	if( !rig.Init( width, height ) )
 		return 1;
 	for( const std::string& setting : settings )
@@ -3610,6 +3640,713 @@ int runState( const Perturb& )
 }
 
 //===========================================================================
+// --alpha: what each plugin's alpha means to Resolume. It reads a SOURCE's
+// output as straight alpha, and hands an EFFECT its clip premultiplied and
+// takes its output premultiplied. Over a clear clip the Over draws the
+// source's very picture, premultiplied (the same class, the same uniforms,
+// the same shower), so the source's output read as straight -- its colour
+// times its alpha, which is what Resolume composites -- must be the Over's,
+// on every part-covered pixel, and a clear pixel must carry no colour.
+//===========================================================================
+int runAlpha( const Perturb& )
+{
+	std::printf( "\n=== alpha: the source writes straight alpha (its colour times its alpha is the Over's premultiplied output on a clear clip)\n" );
+	const int W = 320, H = 180;
+	const Floats clear( static_cast< size_t >( W ) * H * 4, 0.0f );
+	struct Scene
+	{
+		const char* name;
+		Game game;
+		bool pile;///< a shower's pile fading out (Pile turned off), not a play
+	};
+	const Scene scenes[] = {
+		{ "slots", Game::Slots, false },     { "roulette", Game::Roulette, false }, { "money wheel", Game::MoneyWheel, false },
+		{ "craps", Game::Craps, false },     { "lottery", Game::Lottery, false },
+		{ "the shower's pile, fading (Pile off)", Game::ShowerOnly, true },
+	};
+	for( const Scene& scene : scenes )
+	{
+		Rig source( false ), over( true );
+		if( !source.Init( W, H ) || !over.Init( W, H, &clear ) )
+			return 1;
+		for( Rig* rig : { &source, &over } )
+		{
+			setGame( *rig, scene.game );
+			rig->Set( PT_BACKDROP, static_cast< float >( Backdrop::None ) );
+			rig->Set( PT_SPIN_TIME, ParamFromSpinTime( 1.0 ) );
+			if( !scene.pile )
+			{
+				rig->Set( PT_SHOWER, static_cast< float >( ShowerWhen::Off ) );
+				rig->Render( 2 );
+				if( !rig->PlayToRest( 30 ) )
+					return 1;
+			}
+			else
+			{
+				rig->Render( 1 );
+				rig->Press( PT_SHOWER_NOW );
+				rig->Render( 180 );
+				rig->Set( PT_PILE, 0.0f );
+				rig->Render( 12 );
+			}
+		}
+		const Floats s = source.Output(), o = over.Output();
+		long edge = 0, darkened = 0, alphaOff = 0, colourInClear = 0;
+		double worst = 0.0, worstDark = 0.0;
+		for( size_t k = 0; k < s.size(); k += 4 )
+		{
+			const float a = s[ k + 3 ];
+			alphaOff += std::fabs( a - o[ k + 3 ] ) > 1e-5f;
+			if( a <= 0.0f )
+			{
+				colourInClear += std::max( { s[ k ], s[ k + 1 ], s[ k + 2 ] } ) > 0.0f;
+				continue;
+			}
+			if( a <= 0.02f || a >= 0.98f )
+				continue;
+			++edge;
+			bool dark = false;
+			for( int c = 0; c < 3; ++c )
+			{
+				const double shown = static_cast< double >( s[ k + c ] ) * a;//what Resolume composites of a straight pixel
+				const double want  = o[ k + c ];
+				worst              = std::max( worst, std::fabs( shown - want ) );
+				if( shown < want - 2.0 / 255.0 )
+				{
+					dark      = true;
+					worstDark = std::max( worstDark, want - shown );
+				}
+			}
+			darkened += dark;
+		}
+		Check( edge > 50 && darkened == 0 && worst < 1e-3 && alphaOff == 0 && colourInClear == 0,
+		       fmt( "%s, Backdrop None: %ld part-covered pixels; %ld darkened by their own coverage read as straight (worst by %.3f), "
+		            "largest difference %.4f; %ld alphas differ from the Over's; %ld clear pixels carry colour",
+		            scene.name, edge, darkened, worstDark, worst, alphaOff, colourInClear ) );
+	}
+	return Verdict();
+}
+
+//===========================================================================
+// --worker: the planner's thread. Started by the first play planned off the
+// render thread, never by a constructor; one for the plugin's life, however
+// many plays; joined when the plugin goes. Counted by the OS (pthread
+// introspection), not by the plugin, so the old code is measured by the same
+// check.
+//===========================================================================
+std::atomic< int > g_threadsCreated { 0 }, g_threadsEnded { 0 };
+pthread_introspection_hook_t g_previousHook = nullptr;
+
+void countThreads( unsigned int event, pthread_t thread, void* address, size_t size )
+{
+	if( event == PTHREAD_INTROSPECTION_THREAD_CREATE )
+		++g_threadsCreated;
+	else if( event == PTHREAD_INTROSPECTION_THREAD_TERMINATE )
+		++g_threadsEnded;
+	if( g_previousHook != nullptr )
+		g_previousHook( event, thread, address, size );
+}
+
+int runWorker( const Perturb& )
+{
+	std::printf( "\n=== worker: one planner thread, started by the first play planned off the render thread, joined by the destructor\n" );
+	g_previousHook = pthread_introspection_hook_install( countThreads );
+
+	const int before = g_threadsCreated;
+	{
+		JackpotPlugin source( false ), over( true );
+	}
+	Check( g_threadsCreated == before, fmt( "two constructors and destructors started %d threads", g_threadsCreated - before ) );
+
+	auto rig = std::make_unique< Rig >();
+	if( !rig->Init( 320, 180 ) )
+		return 1;
+	rig->plugin.SetSynchronousForTest( false );
+	setGame( *rig, Game::Roulette );
+	rig->Set( PT_SPIN_TIME, ParamFromSpinTime( 1.0 ) );
+	rig->Set( PT_SHOWER, static_cast< float >( ShowerWhen::Off ) );
+	rig->Render( 10 );
+	const int warm = g_threadsCreated, warmEnded = g_threadsEnded;
+
+	//Render (in real time, more or less) until a play starts, or until
+	//nothing is being planned.
+	auto awaitPlay = [ & ]( int started ) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
+		while( rig->plugin.PlaysStarted() <= started && std::chrono::steady_clock::now() < deadline )
+		{
+			rig->Render( 1 );
+			std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+		}
+		return rig->plugin.PlaysStarted() > started;
+	};
+	auto awaitPlanned = [ & ]() {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
+		while( rig->plugin.PlanPendingForTest() && std::chrono::steady_clock::now() < deadline )
+		{
+			rig->Render( 1 );
+			std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+		}
+		return !rig->plugin.PlanPendingForTest();
+	};
+
+	bool landed = true;
+	for( int i = 0; i < 5; ++i )
+	{
+		const int started = rig->plugin.PlaysStarted();
+		rig->Press( PT_PLAY );
+		landed = awaitPlay( started ) && landed;
+		rig->Render( 5 );
+	}
+	const int afterFive = g_threadsCreated - warm;
+	Check( landed && afterFive == 1, fmt( "five roulette spins, each to its start: %d planner thread%s started", afterFive, afterFive == 1 ? "" : "s" ) );
+
+	//Eight presses on eight frames, each asking for another number, without
+	//waiting: each takes the place of the last, and the spin that shows is
+	//the last press's.
+	rig->Set( PT_RESULT, static_cast< float >( Result::Fixed ) );
+	rig->Render( 1 );
+	for( int i = 0; i < 8; ++i )
+	{
+		rig->Set( PT_FIXED_NUMBER, static_cast< float >( 10 + i ) );
+		rig->Press( PT_PLAY );
+		rig->Render( 1 );
+	}
+	const bool mashPlanned = awaitPlanned();
+	const int shown        = rig->plugin.CurrentPlay().Result().value;
+	const int afterMash    = g_threadsCreated - warm;
+	Check( mashPlanned && shown == 17 && afterMash == 1,
+	       fmt( "eight presses on eight frames (Fixed 10 to 17): the spin playing is the last press's (%d); %d planner thread%s started in all",
+	            shown, afterMash, afterMash == 1 ? "" : "s" ) );
+
+	//A new game while a spin is being planned: the spin is dropped.
+	setGame( *rig, Game::MoneyWheel );
+	rig->Render( 2 );
+	const int beforeDrop = rig->plugin.PlaysStarted();
+	rig->Press( PT_PLAY );
+	rig->Render( 1 );
+	setGame( *rig, Game::Craps );
+	for( int i = 0; i < 100; ++i )
+	{
+		rig->Render( 1 );
+		std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+	}
+	Check( rig->plugin.PlaysStarted() == beforeDrop && rig->plugin.CurrentPlay().Idle() && rig->plugin.CurrentGame() == Game::Craps,
+	       "a new game while a money wheel spin was being planned: the spin was dropped, and the craps table lies at rest" );
+
+	//The plugin goes while the money wheel is being planned.
+	setGame( *rig, Game::MoneyWheel );
+	rig->Render( 2 );
+	rig->Press( PT_PLAY );
+	rig->Render( 1 );
+	const bool planning = rig->plugin.PlanPendingForTest();
+	const auto start    = std::chrono::steady_clock::now();
+	rig.reset();
+	const double ms = std::chrono::duration< double, std::milli >( std::chrono::steady_clock::now() - start ).count();
+	std::this_thread::sleep_for( std::chrono::milliseconds( 20 ) );
+	const int created = g_threadsCreated - warm, ended = g_threadsEnded - warmEnded;
+	Check( ms < 50.0 && created == 1 && ended >= created,
+	       fmt( "deleted %s (the money wheel): the destructor took %.1f ms; %d planner thread%s started, %d ended",
+	            planning ? "mid-plan" : "just after a plan", ms, created, created == 1 ? "" : "s", ended ) );
+	(void)pthread_introspection_hook_install( g_previousHook );
+	return Verdict();
+}
+
+//===========================================================================
+// --clock: Resolume's clock. It sends milliseconds and draws every instant two
+// or more times; the harness's other checks send seconds and force the unit.
+// Here the unit is voted on as in Resolume, against a wall clock the harness
+// drives, with each instant drawn three times, a pull begun before the vote is
+// in (so it plays across the switch from the wall clock to the host's), the
+// shower falling on its jackpot, and the repeat draws spread over the frame or
+// bunched at its end.
+//===========================================================================
+int runClock( const Perturb& )
+{
+	std::printf( "\n=== clock: each instant drawn three times; the unit voted against the wall clock; a pull across the switch\n" );
+	struct Case
+	{
+		const char* name;
+		double hostScale;///< host units per second; 0: SetTime is never called
+		double base;     ///< s
+		double gap;      ///< wall seconds between the draws of one instant
+		double unit;     ///< the scale the vote must settle on (0: none, the wall clock)
+	};
+	const Case cases[] = {
+		{ "milliseconds (Resolume), the repeats 0.3 ms apart", 1000.0, 88113.55, 0.0003, 0.001 },
+		{ "milliseconds, the repeats late in the frame (7.75 and 15.5 ms on)", 1000.0, 88113.55, 0.00775, 0.001 },
+		{ "seconds (the SDK's header), the repeats 0.3 ms apart", 1.0, 0.0, 0.0003, 1.0 },
+		//With no host time, only the wall clock says what an instant is: a
+		//draw within kRepeatSeconds (0.5 ms) of the last counted one.
+		{ "no SetTime at all (the wall clock), the repeats 0.2 ms apart", 0.0, 0.0, 0.0002, 0.0 },
+	};
+	const double frame = 1.0 / 60.0;
+	for( const Case& c : cases )
+	{
+		Rig rig;
+		if( !rig.Init( 320, 180 ) )
+			return 1;
+		rig.plugin.SetClockScaleForTest( 0.0 );
+		rig.Set( PT_SPIN_TIME, ParamFromSpinTime( 1.0 ) );
+		rig.Set( PT_RESULT, static_cast< float >( Result::Jackpot ) );
+		int repeatsMoved = 0, repeatsRedrawn = 0, zeroSteps = 0, settledAt = -1;
+		double maxStep = 0.0, lastSeconds = -1.0;
+		const int frames = 85;
+		for( int f = 0; f < frames; ++f )
+		{
+			if( f == 1 )
+				rig.Press( PT_PLAY );
+			double firstSeconds = 0.0;
+			Floats first;
+			for( int r = 0; r < 3; ++r )
+			{
+				rig.plugin.SetWallClockForTest( f * frame + r * c.gap );
+				if( c.hostScale > 0.0 )
+					rig.plugin.SetTime( ( c.base + f * frame ) * c.hostScale );
+				glBindFramebuffer( GL_FRAMEBUFFER, rig.outputFBO );
+				glViewport( 0, 0, 320, 180 );
+				glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+				glClear( GL_COLOR_BUFFER_BIT );
+				if( rig.plugin.ProcessOpenGL( &rig.process ) != FF_SUCCESS )
+					return 1;
+				const double seconds = rig.plugin.PlaybackSeconds();
+				if( r == 0 )
+				{
+					firstSeconds = seconds;
+					first        = rig.Output();
+					if( f >= 2 && lastSeconds >= 0.0 )
+					{
+						const double step = seconds - lastSeconds;
+						maxStep           = std::max( maxStep, step );
+						zeroSteps += step <= 0.0;
+					}
+					lastSeconds = seconds;
+				}
+				else
+				{
+					repeatsMoved += seconds != firstSeconds;
+					repeatsRedrawn += rig.Output() != first;
+				}
+			}
+			if( settledAt < 0 && rig.plugin.ClockScale() != 0.0 )
+				settledAt = f;
+		}
+		const bool unitRight = c.unit == 0.0 ? rig.plugin.ClockScale() == 0.0 : rig.plugin.ClockScale() == c.unit && settledAt <= 8;
+		const bool landed    = lastSeconds >= rig.plugin.CurrentPlay().Clock().duration && !rig.plugin.CurrentPlay().Idle();
+		const bool showered  = !rig.plugin.CurrentShower().Pieces().empty();
+		Check( unitRight && repeatsMoved == 0 && repeatsRedrawn == 0 && maxStep <= frame + 1e-6 && zeroSteps <= 1 && landed && showered,
+		       fmt( "%s: unit %g%s; %d of %d repeat draws moved the pull, %d drew another picture; the largest step "
+		            "%.2f ms (a frame is %.2f), %d frame%s passed no time; %s%s",
+		            c.name, rig.plugin.ClockScale(), settledAt >= 0 ? fmt( " from frame %d", settledAt ).c_str() : " (never voted)",
+		            repeatsMoved, 2 * frames, repeatsRedrawn, maxStep * 1000.0, frame * 1000.0, zeroSteps, zeroSteps == 1 ? "" : "s",
+		            landed ? "landed at Spin Time" : "NOT landed at Spin Time", showered ? ", the shower falling" : ", NO shower" ) );
+	}
+	return Verdict();
+}
+
+//===========================================================================
+// --construct: what a constructor costs and touches. Arena 7.29 deinitialises
+// a plugin on another thread while instantiating the next, and the SDK's
+// prototype is deleted mid-instantiateGL behind a slow constructor. Up to
+// 0.2.0 every constructor painted the reel symbols' atlas on the CPU (2.4 MB,
+// about 67 ms), and the log folder was made by `mkdir -p '<folder>'` through
+// std::system (a shell forked inside the host; a quote in the path ended its
+// quoting, so no folder and no log). Its own process, so the first
+// constructor timed is the process's first: the one that reads the font list
+// the Font dropdown declares (once per process).
+//===========================================================================
+bool isDirectory( const std::string& path )
+{
+	struct stat st {};
+	return ::stat( path.c_str(), &st ) == 0 && S_ISDIR( st.st_mode );
+}
+
+int runConstruct( const Perturb& )
+{
+	std::printf( "\n=== construct: constructors take microseconds and make nothing on disk; InitGL makes the log folder\n" );
+	const char* tmp  = std::getenv( "TMPDIR" );
+	std::string base = std::string( tmp && *tmp ? tmp : "/tmp/" );
+	if( base.back() != '/' )
+		base += '/';
+	base += "jptest-construct-XXXXXX";
+	std::vector< char > name( base.begin(), base.end() );
+	name.push_back( '\0' );
+	if( ::mkdtemp( name.data() ) == nullptr )
+	{
+		Check( false, "could not make a scratch folder" );
+		return Verdict();
+	}
+	const std::string root   = name.data();
+	const std::string plain  = root + "/plain/logs";
+	const std::string quoted = root + "/Allan's \"show\" Mac/logs";
+	::setenv( "POLYHEDRAL_LOG_DIR", plain.c_str(), 1 );
+
+	using Clock     = std::chrono::steady_clock;
+	auto elapsed    = []( Clock::time_point from ) { return std::chrono::duration< double, std::milli >( Clock::now() - from ).count(); };
+	auto start      = Clock::now();
+	auto* first     = new JackpotPlugin( false );
+	const double t1 = elapsed( start );
+	start           = Clock::now();
+	auto* second    = new JackpotPlugin( false );
+	const double t2 = elapsed( start );
+	start           = Clock::now();
+	auto* over      = new JackpotPlugin( true );
+	const double t3 = elapsed( start );
+	const bool made = isDirectory( root + "/plain" );
+	Check( t1 < 250.0, fmt( "the first constructor, which reads the installed fonts' names for the Font list "
+	                        "(%zu families, once per process): %.1f ms", InstalledFonts().size(), t1 ) );
+	Check( t2 < 1.0 && t3 < 1.0, fmt( "every constructor after it: %.3f ms (SW Jackpot), %.3f ms (SW Jackpot Over), under 1", t2, t3 ) );
+	Check( !made, fmt( "the constructors made no folder (the log's is InitGL's): %s", made ? "one was made" : "none" ) );
+
+	::setenv( "POLYHEDRAL_LOG_DIR", quoted.c_str(), 1 );
+	FFGLViewportStruct viewport = {};
+	viewport.width = viewport.height = 16;
+	bool logged                      = false;
+	if( first->InitGL( &viewport ) == FF_SUCCESS )
+	{
+		char day[ 32 ];
+		const std::time_t now = std::time( nullptr );
+		std::tm local {};
+		localtime_r( &now, &local );
+		std::strftime( day, sizeof( day ), "%Y-%m-%d", &local );
+		std::ifstream in( quoted + "/jackpot." + day + ".log" );
+		std::stringstream text;
+		text << in.rdbuf();
+		logged = text.str().find( "plugin loaded build=" ) != std::string::npos;
+		first->DeInitGL();
+	}
+	Check( isDirectory( quoted ) && logged, "InitGL's first log line made a folder with quotes in its path, and wrote the build line there" );
+	delete first;
+	delete second;
+	delete over;
+	std::system( ( "rm -rf '" + root + "'" ).c_str() );
+	return Verdict();
+}
+
+//===========================================================================
+// --glstate: a host with its own state bound gets it back from InitGL, from
+// every draw and from DeInitGL, and the picture does not depend on it.
+//===========================================================================
+struct GLSnapshot
+{
+	GLint viewport[ 4 ] = {}, vertexArray = 0, arrayBuffer = 0, program = 0, activeUnit = 0, drawFramebuffer = 0,
+	      readFramebuffer = 0, renderbuffer = 0, packBuffer = 0, unpackBuffer = 0, blendSrcRGB = 0, blendDstRGB = 0,
+	      blendSrcAlpha = 0, blendDstAlpha = 0, packAlignment = 0, unpackAlignment = 0, packRowLength = 0, unpackRowLength = 0,
+	      depthFunc = 0;
+	GLboolean blend = GL_FALSE, scissor = GL_FALSE, depth = GL_FALSE, cull = GL_FALSE, depthMask = GL_FALSE;
+	GLfloat clear[ 4 ] = {}, clearDepth = 0.0f;
+	GLint textures[ 10 ] = {};
+
+	static GLSnapshot Take()
+	{
+		GLSnapshot s;
+		glGetIntegerv( GL_VIEWPORT, s.viewport );
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &s.vertexArray );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &s.arrayBuffer );
+		glGetIntegerv( GL_CURRENT_PROGRAM, &s.program );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &s.activeUnit );
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &s.drawFramebuffer );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &s.readFramebuffer );
+		glGetIntegerv( GL_RENDERBUFFER_BINDING, &s.renderbuffer );
+		glGetIntegerv( GL_PIXEL_PACK_BUFFER_BINDING, &s.packBuffer );
+		glGetIntegerv( GL_PIXEL_UNPACK_BUFFER_BINDING, &s.unpackBuffer );
+		glGetIntegerv( GL_BLEND_SRC_RGB, &s.blendSrcRGB );
+		glGetIntegerv( GL_BLEND_DST_RGB, &s.blendDstRGB );
+		glGetIntegerv( GL_BLEND_SRC_ALPHA, &s.blendSrcAlpha );
+		glGetIntegerv( GL_BLEND_DST_ALPHA, &s.blendDstAlpha );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &s.packAlignment );
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &s.unpackAlignment );
+		glGetIntegerv( GL_PACK_ROW_LENGTH, &s.packRowLength );
+		glGetIntegerv( GL_UNPACK_ROW_LENGTH, &s.unpackRowLength );
+		glGetIntegerv( GL_DEPTH_FUNC, &s.depthFunc );
+		glGetBooleanv( GL_DEPTH_WRITEMASK, &s.depthMask );
+		glGetFloatv( GL_DEPTH_CLEAR_VALUE, &s.clearDepth );
+		s.blend   = glIsEnabled( GL_BLEND );
+		s.scissor = glIsEnabled( GL_SCISSOR_TEST );
+		s.depth   = glIsEnabled( GL_DEPTH_TEST );
+		s.cull    = glIsEnabled( GL_CULL_FACE );
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, s.clear );
+		for( int u = 0; u < 10; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &s.textures[ u ] );
+		}
+		glActiveTexture( static_cast< GLenum >( s.activeUnit ) );
+		return s;
+	}
+
+	/// The names of what differs from `want`, or "" for nothing.
+	std::string Differences( const GLSnapshot& want ) const
+	{
+		std::string out;
+		auto field = [ & ]( bool same, const char* name ) {
+			if( !same )
+				out += std::string( " " ) + name;
+		};
+		field( std::memcmp( viewport, want.viewport, sizeof viewport ) == 0, "viewport" );
+		field( vertexArray == want.vertexArray, "vertex-array" );
+		field( arrayBuffer == want.arrayBuffer, "array-buffer" );
+		field( program == want.program, "program" );
+		field( activeUnit == want.activeUnit, "active-unit" );
+		field( drawFramebuffer == want.drawFramebuffer, "draw-framebuffer" );
+		field( readFramebuffer == want.readFramebuffer, "read-framebuffer" );
+		field( renderbuffer == want.renderbuffer, "renderbuffer" );
+		field( packBuffer == want.packBuffer, "pack-buffer" );
+		field( unpackBuffer == want.unpackBuffer, "unpack-buffer" );
+		field( blend == want.blend && blendSrcRGB == want.blendSrcRGB && blendDstRGB == want.blendDstRGB
+		           && blendSrcAlpha == want.blendSrcAlpha && blendDstAlpha == want.blendDstAlpha,
+		       "blend" );
+		field( scissor == want.scissor, "scissor" );
+		field( depth == want.depth, "depth-test" );
+		field( depthFunc == want.depthFunc && depthMask == want.depthMask && clearDepth == want.clearDepth, "depth-func-mask-clear" );
+		field( cull == want.cull, "cull-face" );
+		field( packAlignment == want.packAlignment && packRowLength == want.packRowLength, "pack-alignment" );
+		field( unpackAlignment == want.unpackAlignment && unpackRowLength == want.unpackRowLength, "unpack-alignment" );
+		field( std::memcmp( clear, want.clear, sizeof clear ) == 0, "clear-colour" );
+		for( int u = 0; u < 10; ++u )
+			if( textures[ u ] != want.textures[ u ] )
+				out += fmt( " texture-unit-%d", u );
+		return out;
+	}
+};
+
+/// A host that keeps its own of everything bound: a vertex array and array
+/// buffer, a program, a texture on each of ten units with the sixth active, a
+/// renderbuffer, pixel pack and unpack buffers, rows not packed, blending, a
+/// scissor that would cut the frame, depth test with a writemask off and its
+/// own function and clear depth, culling and a clear colour.
+struct HostDirt
+{
+	GLuint vertexArray = 0, arrayBuffer = 0, program = 0, readFramebuffer = 0, readTexture = 0, packBuffer = 0,
+	       unpackBuffer = 0, renderbuffer = 0;
+	GLuint textures[ 10 ] = {};
+
+	HostDirt()
+	{
+		glGenVertexArrays( 1, &vertexArray );
+		glGenBuffers( 1, &arrayBuffer );
+		glGenBuffers( 1, &packBuffer );
+		glGenBuffers( 1, &unpackBuffer );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, unpackBuffer );
+		glBufferData( GL_PIXEL_UNPACK_BUFFER, 64, nullptr, GL_STATIC_DRAW );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+		glBindBuffer( GL_PIXEL_PACK_BUFFER, packBuffer );
+		glBufferData( GL_PIXEL_PACK_BUFFER, 64, nullptr, GL_STREAM_READ );
+		glBindBuffer( GL_PIXEL_PACK_BUFFER, 0 );
+		glGenRenderbuffers( 1, &renderbuffer );
+		glBindRenderbuffer( GL_RENDERBUFFER, renderbuffer );
+		glRenderbufferStorage( GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 4, 4 );
+		glBindRenderbuffer( GL_RENDERBUFFER, 0 );
+		glGenTextures( 10, textures );
+		const unsigned char texel[ 4 ] = { 9, 99, 199, 255 };
+		for( GLuint t : textures )
+		{
+			glBindTexture( GL_TEXTURE_2D, t );
+			glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel );
+		}
+		glBindTexture( GL_TEXTURE_2D, 0 );
+		readTexture = makeTexture( 4, 4, nullptr );
+		glGenFramebuffers( 1, &readFramebuffer );
+		glBindFramebuffer( GL_FRAMEBUFFER, readFramebuffer );
+		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, readTexture, 0 );
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+		const char* vs = "#version 410\nvoid main(){ gl_Position = vec4( 0.0 ); }\n";
+		const char* fs = "#version 410\nout vec4 c;\nvoid main(){ c = vec4( 1.0 ); }\n";
+		GLuint v = glCreateShader( GL_VERTEX_SHADER ), f = glCreateShader( GL_FRAGMENT_SHADER );
+		glShaderSource( v, 1, &vs, nullptr );
+		glShaderSource( f, 1, &fs, nullptr );
+		glCompileShader( v );
+		glCompileShader( f );
+		program = glCreateProgram();
+		glAttachShader( program, v );
+		glAttachShader( program, f );
+		glLinkProgram( program );
+		glDeleteShader( v );
+		glDeleteShader( f );
+	}
+
+	~HostDirt()
+	{
+		Clean( 0 );
+		glDeleteVertexArrays( 1, &vertexArray );
+		glDeleteBuffers( 1, &arrayBuffer );
+		glDeleteBuffers( 1, &packBuffer );
+		glDeleteBuffers( 1, &unpackBuffer );
+		glDeleteRenderbuffers( 1, &renderbuffer );
+		glDeleteTextures( 10, textures );
+		glDeleteFramebuffers( 1, &readFramebuffer );
+		glDeleteTextures( 1, &readTexture );
+		glDeleteProgram( program );
+	}
+
+	void Apply( GLuint drawFramebuffer, GLint x, GLint y, GLsizei w, GLsizei h ) const
+	{
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, drawFramebuffer );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, readFramebuffer );
+		glBindRenderbuffer( GL_RENDERBUFFER, renderbuffer );
+		glViewport( x, y, w, h );
+		glBindVertexArray( vertexArray );
+		glBindBuffer( GL_ARRAY_BUFFER, arrayBuffer );
+		glUseProgram( program );
+		for( int u = 0; u < 10; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, textures[ u ] );
+		}
+		glActiveTexture( GL_TEXTURE5 );
+		glEnable( GL_BLEND );
+		glBlendFuncSeparate( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO );
+		glEnable( GL_SCISSOR_TEST );
+		glScissor( 0, 0, 40, 30 );
+		glEnable( GL_DEPTH_TEST );
+		glDepthFunc( GL_GEQUAL );
+		glDepthMask( GL_FALSE );
+		glClearDepth( 0.25 );
+		glEnable( GL_CULL_FACE );
+		glClearColor( 0.2f, 0.3f, 0.4f, 0.5f );
+		glPixelStorei( GL_PACK_ALIGNMENT, 2 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 8 );
+		glPixelStorei( GL_PACK_ROW_LENGTH, 3 );
+		glPixelStorei( GL_UNPACK_ROW_LENGTH, 7 );
+		glBindBuffer( GL_PIXEL_PACK_BUFFER, packBuffer );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, unpackBuffer );
+	}
+
+	/// What the harness's own reads and uploads assume.
+	static void Clean( GLuint framebuffer )
+	{
+		glBindFramebuffer( GL_FRAMEBUFFER, framebuffer );
+		glBindRenderbuffer( GL_RENDERBUFFER, 0 );
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		glUseProgram( 0 );
+		for( int u = 9; u >= 0; --u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+		glDisable( GL_BLEND );
+		glBlendFuncSeparate( GL_ONE, GL_ZERO, GL_ONE, GL_ZERO );
+		glDisable( GL_SCISSOR_TEST );
+		glDisable( GL_DEPTH_TEST );
+		glDepthFunc( GL_LESS );
+		glDepthMask( GL_TRUE );
+		glClearDepth( 1.0 );
+		glDisable( GL_CULL_FACE );
+		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+		glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_PACK_ROW_LENGTH, 0 );
+		glPixelStorei( GL_UNPACK_ROW_LENGTH, 0 );
+		glBindBuffer( GL_PIXEL_PACK_BUFFER, 0 );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+	}
+};
+
+int runGLState( const Perturb& )
+{
+	std::printf( "\n=== glstate: a host's own GL state comes back from InitGL, every draw and DeInitGL, and does not change the picture\n" );
+	const int W = 320, H = 180;
+	//A family to switch to, if this machine has one (a new font is a new atlas upload).
+	const float otherFont = InstalledFonts().empty() ? 0.0f : FontValue( 0 );
+	for( bool effect : { false, true } )
+	{
+		const char* name = effect ? "Over" : "source";
+		const HostDirt dirt;
+		GLuint hostFramebuffer = 0, hostTexture = makeTexture( 8, 8, nullptr );
+		glGenFramebuffers( 1, &hostFramebuffer );
+		glBindFramebuffer( GL_FRAMEBUFFER, hostFramebuffer );
+		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hostTexture, 0 );
+
+		//InitGL, with the host's state bound.
+		std::string initWrong;
+		Rig dirty( effect );
+		dirt.Apply( hostFramebuffer, 7, 5, 300, 170 );
+		const GLSnapshot beforeInit = GLSnapshot::Take();
+		const bool initialised      = dirty.Init( W, H, nullptr, [ & ]() {
+			initWrong = GLSnapshot::Take().Differences( beforeInit );
+			HostDirt::Clean( 0 );
+		} );
+		Check( initialised && initWrong.empty(), fmt( "%s, InitGL: everything put back (%s)", name, initWrong.empty() ? "nothing wrong" : ( "wrong:" + initWrong ).c_str() ) );
+		Rig clean( effect );
+		if( !initialised || !clean.Init( W, H ) )
+			return 1;
+
+		//Nine draws with the host's state bound -- a pull, the lottery's drum
+		//(its ball texture), a shower (its own framebuffer, depth and blend),
+		//a money wheel of 12 (its label texture) and a new font (the atlas) on
+		//the way -- against the same nine drawn clean, pixel for pixel; then
+		//one more at an offset viewport.
+		const int frames = 10;
+		int drawsWrong = 0, picturesDiffer = 0;
+		std::string drawWrong;
+		for( int frame = 0; frame < frames; ++frame )
+		{
+			for( Rig* rig : { &clean, &dirty } )
+			{
+				if( frame == 1 )
+					rig->Press( PT_PLAY );
+				if( frame == 3 )
+					setGame( *rig, Game::Lottery );
+				if( frame == 4 )
+					rig->Press( PT_SHOWER_NOW );
+				if( frame == 6 )
+				{
+					setGame( *rig, Game::MoneyWheel );
+					rig->Set( PT_SEGMENTS, 12.0f );
+				}
+				if( frame == 7 )
+					rig->Set( PT_FONT, otherFont );
+				rig->plugin.SetTime( frame / 60.0 );
+			}
+			const bool last = frame == frames - 1;
+			if( !last )
+			{
+				HostDirt::Clean( clean.outputFBO );
+				glViewport( 0, 0, W, H );
+				glClear( GL_COLOR_BUFFER_BIT );
+				if( clean.plugin.ProcessOpenGL( &clean.process ) != FF_SUCCESS )
+					return 1;
+			}
+			HostDirt::Clean( dirty.outputFBO );
+			glClear( GL_COLOR_BUFFER_BIT );
+			if( !last )
+				dirt.Apply( dirty.outputFBO, 0, 0, W, H );
+			else
+				dirt.Apply( dirty.outputFBO, 7, 5, 300, 170 );
+			const GLSnapshot before = GLSnapshot::Take();
+			if( dirty.plugin.ProcessOpenGL( &dirty.process ) != FF_SUCCESS )
+				return 1;
+			const std::string wrong = GLSnapshot::Take().Differences( before );
+			HostDirt::Clean( 0 );
+			if( !wrong.empty() )
+			{
+				++drawsWrong;
+				if( drawWrong.empty() )
+					drawWrong = wrong;
+			}
+			if( !last && clean.Output() != dirty.Output() )
+				++picturesDiffer;
+		}
+		Check( drawsWrong == 0, fmt( "%s, %d draws (a pull, the lottery, a shower, a wheel of 12, a new font): everything put back (%s)", name, frames,
+		                             drawsWrong == 0 ? "nothing wrong" : fmt( "%d wrong:%s", drawsWrong, drawWrong.c_str() ).c_str() ) );
+		Check( picturesDiffer == 0, fmt( "%s, the picture drawn over the host's state is the clean one, pixel for pixel "
+		                                 "(%d of %d differ)", name, picturesDiffer, frames - 1 ) );
+		Check( glGetError() == GL_NO_ERROR, fmt( "%s: no GL error", name ) );
+
+		//DeInitGL, with the host's state bound.
+		dirt.Apply( hostFramebuffer, 7, 5, 300, 170 );
+		const GLSnapshot beforeDeinit = GLSnapshot::Take();
+		dirty.plugin.DeInitGL();
+		const std::string deinitWrong = GLSnapshot::Take().Differences( beforeDeinit );
+		HostDirt::Clean( 0 );
+		Check( deinitWrong.empty(), fmt( "%s, DeInitGL: everything put back (%s)", name, deinitWrong.empty() ? "nothing wrong" : ( "wrong:" + deinitWrong ).c_str() ) );
+		glDeleteFramebuffers( 1, &hostFramebuffer );
+		glDeleteTextures( 1, &hostTexture );
+	}
+	return Verdict();
+}
+
+//===========================================================================
 // --bench
 //===========================================================================
 int runBench()
@@ -3712,6 +4449,8 @@ const std::vector< CheckEntry >& checks()
 		{ "defaults", runDefaults }, { "names", runNames },             { "determinism", runDeterminism },
 		{ "over-check", runOver },   { "resize", runResize },           { "fonts", runFonts },
 		{ "state", runState },
+		{ "alpha", runAlpha },       { "worker", runWorker },           { "clock", runClock },
+		{ "construct", runConstruct }, { "glstate", runGLState },
 	};
 	return list;
 }
@@ -3824,6 +4563,8 @@ int main( int argc, char** argv )
 	bool effect = false;
 	std::string mode, scriptPath;
 	int filmFrames = -1;
+	int repeats    = 1;
+	bool hostMs    = false;
 
 	for( int i = 1; i < argc; ++i )
 	{
@@ -3842,12 +4583,18 @@ int main( int argc, char** argv )
 			             "  --list            every parameter and its default\n"
 			             "  --pipe            raw RGBA frames in (Over) and out\n"
 			             "  --film N          N frames, raw RGBA on stdout\n"
-			             "  --script PATH     cues for --pipe/--film: 'frame Name value'\n\n"
+			             "  --script PATH     cues for --pipe/--film: 'frame Name value'\n"
+			             "  --repeat N        draw every instant N times at the same host time, as\n"
+			             "                    Resolume does (output, preview, thumbnails)\n"
+			             "  --host-ms         SetTime in milliseconds, as Resolume sends them, the unit\n"
+			             "                    voted on against a wall clock the harness drives\n\n"
 			             "  --shaders --out DIR   every program as compiled, written out and through the driver\n\n"
 			             "  checks: --slots --nearmiss --blur --slots-readback --roulette --roulette-readback\n"
 			             "          --wheel --wheel-readback --wheel-file --wheel-draw --wheel-custom --wheel-geometry\n"
 			             "          --craps --lottery --shower --pile --duration --defaults\n"
 			             "          --names --determinism --over-check --resize --fonts --state --negative --bench\n"
+			             "          --alpha --worker --clock --glstate\n"
+			             "  --construct       the constructor's cost and its disk (its own process: run it alone)\n"
 			             "  --offline         the checks and negative controls that need no GL context\n" );
 			return 0;
 		}
@@ -3870,6 +4617,10 @@ int main( int argc, char** argv )
 		}
 		else if( argument == "--script" && hasNext )
 			scriptPath = argv[ ++i ];
+		else if( argument == "--repeat" && hasNext )
+			repeats = std::max( 1, std::atoi( argv[ ++i ] ) );
+		else if( argument == "--host-ms" )
+			hostMs = true;
 		else if( argument == "--list" )
 			mode = "list";
 		else if( argument == "--size" && hasNext )
@@ -4002,7 +4753,7 @@ int main( int argc, char** argv )
 	if( ran )
 		;
 	else if( mode == "pipe" )
-		result = runPipe( effect, width, height, scriptPath, filmFrames, settings, plays );
+		result = runPipe( effect, width, height, scriptPath, filmFrames, settings, plays, repeats, hostMs );
 	else if( mode == "negative" )
 		result = runNegative();
 	else if( mode == "bench" )
@@ -4015,6 +4766,8 @@ int main( int argc, char** argv )
 	else
 	{
 		Rig rig( effect );
+		rig.repeats          = repeats;
+		rig.hostMilliseconds = hostMs;
 		if( !rig.Init( width, height ) )
 			result = 1;
 		else

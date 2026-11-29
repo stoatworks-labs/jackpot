@@ -1,0 +1,592 @@
+{
+  "SW Jackpot": {
+    "uid": "JP01",
+    "kind": "source",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Game",
+        "type": "kept"
+      },
+      {
+        "name": "Spin Time",
+        "type": "kept"
+      },
+      {
+        "name": "Land On",
+        "type": "kept"
+      },
+      {
+        "name": "Result",
+        "type": "kept"
+      },
+      {
+        "name": "Fixed Number",
+        "type": "kept"
+      },
+      {
+        "name": "Seed",
+        "type": "kept"
+      },
+      {
+        "name": "Auto Play",
+        "type": "kept"
+      },
+      {
+        "name": "Interval",
+        "type": "kept"
+      },
+      {
+        "name": "Reels",
+        "type": "kept"
+      },
+      {
+        "name": "Symbols",
+        "type": "choice",
+        "options": [
+          "Fruit",
+          "Sevens and Bars"
+        ],
+        "default": "Fruit",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Strip",
+        "type": "kept"
+      },
+      {
+        "name": "Blur",
+        "type": "kept"
+      },
+      {
+        "name": "Reel Bounce",
+        "type": "kept"
+      },
+      {
+        "name": "Wheel",
+        "type": "kept"
+      },
+      {
+        "name": "Rotor Speed",
+        "type": "kept"
+      },
+      {
+        "name": "Deflectors",
+        "type": "kept"
+      },
+      {
+        "name": "Clapper",
+        "type": "kept"
+      },
+      {
+        "name": "Segments",
+        "type": "kept"
+      },
+      {
+        "name": "Wheel File",
+        "type": "unsupported",
+        "valuetype": "ParamFile"
+      },
+      {
+        "name": "Lines",
+        "type": "kept"
+      },
+      {
+        "name": "Short File",
+        "type": "kept"
+      },
+      {
+        "name": "Pyramids",
+        "type": "kept"
+      },
+      {
+        "name": "Puck",
+        "type": "kept"
+      },
+      {
+        "name": "Balls",
+        "type": "kept"
+      },
+      {
+        "name": "Draw",
+        "type": "kept"
+      },
+      {
+        "name": "Air",
+        "type": "kept"
+      },
+      {
+        "name": "Shower",
+        "type": "choice",
+        "options": [
+          "Off",
+          "On Win",
+          "On Jackpot",
+          "Always"
+        ],
+        "default": "On Win",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 1.0
+      },
+      {
+        "name": "Pattern",
+        "type": "choice",
+        "options": [
+          "Rain",
+          "Fountain",
+          "Burst",
+          "Pour"
+        ],
+        "default": "Rain",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Pieces",
+        "type": "choice",
+        "options": [
+          "Chips",
+          "Coins",
+          "Mixed"
+        ],
+        "default": "Mixed",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 2.0
+      },
+      {
+        "name": "Amount",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.44999998807907104
+      },
+      {
+        "name": "Piece Size",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4771212637424469
+      },
+      {
+        "name": "Pile",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Backdrop",
+        "type": "choice",
+        "options": [
+          "None",
+          "Felt",
+          "Dark"
+        ],
+        "default": "Dark",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 2.0
+      },
+      {
+        "name": "Felt Colour",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.03999999910593033
+      },
+      {
+        "name": "Felt_Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.36000001430511475
+      },
+      {
+        "name": "Felt_Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.18000000715255737
+      },
+      {
+        "name": "Accent Colour",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6600000262260437
+      },
+      {
+        "name": "Accent_Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.05000000074505806
+      },
+      {
+        "name": "Accent_Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.07000000029802322
+      },
+      {
+        "name": "Lights",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.800000011920929
+      },
+      {
+        "name": "Display",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Font",
+        "type": "kept"
+      },
+      {
+        "name": "Font File",
+        "type": "unsupported",
+        "valuetype": "ParamFile"
+      },
+      {
+        "name": "Light Angle",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.375
+      },
+      {
+        "name": "Tilt",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Zoom",
+        "type": "kept"
+      }
+    ]
+  },
+  "SW Jackpot Over": {
+    "uid": "JP02",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "kept"
+      },
+      {
+        "name": "Game",
+        "type": "kept"
+      },
+      {
+        "name": "Spin Time",
+        "type": "kept"
+      },
+      {
+        "name": "Land On",
+        "type": "kept"
+      },
+      {
+        "name": "Result",
+        "type": "kept"
+      },
+      {
+        "name": "Fixed Number",
+        "type": "kept"
+      },
+      {
+        "name": "Seed",
+        "type": "kept"
+      },
+      {
+        "name": "Auto Play",
+        "type": "kept"
+      },
+      {
+        "name": "Interval",
+        "type": "kept"
+      },
+      {
+        "name": "Reels",
+        "type": "kept"
+      },
+      {
+        "name": "Symbols",
+        "type": "choice",
+        "options": [
+          "Fruit",
+          "Sevens and Bars",
+          "Clip"
+        ],
+        "default": "Fruit",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Strip",
+        "type": "kept"
+      },
+      {
+        "name": "Blur",
+        "type": "kept"
+      },
+      {
+        "name": "Reel Bounce",
+        "type": "kept"
+      },
+      {
+        "name": "Wheel",
+        "type": "kept"
+      },
+      {
+        "name": "Rotor Speed",
+        "type": "kept"
+      },
+      {
+        "name": "Deflectors",
+        "type": "kept"
+      },
+      {
+        "name": "Clapper",
+        "type": "kept"
+      },
+      {
+        "name": "Segments",
+        "type": "kept"
+      },
+      {
+        "name": "Wheel File",
+        "type": "unsupported",
+        "valuetype": "ParamFile"
+      },
+      {
+        "name": "Lines",
+        "type": "kept"
+      },
+      {
+        "name": "Short File",
+        "type": "kept"
+      },
+      {
+        "name": "Pyramids",
+        "type": "kept"
+      },
+      {
+        "name": "Puck",
+        "type": "kept"
+      },
+      {
+        "name": "Balls",
+        "type": "kept"
+      },
+      {
+        "name": "Draw",
+        "type": "kept"
+      },
+      {
+        "name": "Air",
+        "type": "kept"
+      },
+      {
+        "name": "Shower",
+        "type": "choice",
+        "options": [
+          "Off",
+          "On Win",
+          "On Jackpot",
+          "Always"
+        ],
+        "default": "On Win",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 1.0
+      },
+      {
+        "name": "Pattern",
+        "type": "choice",
+        "options": [
+          "Rain",
+          "Fountain",
+          "Burst",
+          "Pour"
+        ],
+        "default": "Rain",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Pieces",
+        "type": "choice",
+        "options": [
+          "Chips",
+          "Coins",
+          "Mixed"
+        ],
+        "default": "Mixed",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 2.0
+      },
+      {
+        "name": "Amount",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.44999998807907104
+      },
+      {
+        "name": "Piece Size",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4771212637424469
+      },
+      {
+        "name": "Pile",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Backdrop",
+        "type": "choice",
+        "options": [
+          "None",
+          "Felt",
+          "Dark"
+        ],
+        "default": "Dark",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 2.0
+      },
+      {
+        "name": "Felt Colour",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.03999999910593033
+      },
+      {
+        "name": "Felt_Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.36000001430511475
+      },
+      {
+        "name": "Felt_Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.18000000715255737
+      },
+      {
+        "name": "Accent Colour",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6600000262260437
+      },
+      {
+        "name": "Accent_Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.05000000074505806
+      },
+      {
+        "name": "Accent_Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.07000000029802322
+      },
+      {
+        "name": "Lights",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.800000011920929
+      },
+      {
+        "name": "Display",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Font",
+        "type": "kept"
+      },
+      {
+        "name": "Font File",
+        "type": "unsupported",
+        "valuetype": "ParamFile"
+      },
+      {
+        "name": "Light Angle",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.375
+      },
+      {
+        "name": "Tilt",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Zoom",
+        "type": "kept"
+      },
+      {
+        "name": "Mix",
+        "type": "kept"
+      }
+    ]
+  }
+}

@@ -101,7 +101,10 @@ HEADER = """// GENERATED from source/Shaders.cpp by demo/tools/check_shaders.py 
 
 MANIFEST = os.path.join("demo", "wasm", "inputs.sha256")
 OUTPUTS = ("demo/jackpot-core.js", "demo/jackpot-core.wasm")
-REGISTRATIONS = ("SourcePlugin.cpp", "EffectPlugin.cpp")
+# The two registrations, and source/ArenaPresets.cpp: the demo has no
+# Resolume preset folder, so the page links demo/wasm/arena_presets_stub.cpp
+# in its place.
+REGISTRATIONS = ("SourcePlugin.cpp", "EffectPlugin.cpp", "ArenaPresets.cpp")
 EXAMPLE = ("demo/showcase.txt", "tools/fixtures/showcase.txt")
 
 RAW = re.compile(r'const char\* const (k\w+) = R"\((.*?)\)";', re.S)

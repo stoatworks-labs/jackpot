@@ -177,6 +177,37 @@ for check in slots nearmiss blur slots-readback roulette roulette-readback wheel
 done
 
 #---------------------------------------------------------------------------
+step "Host facts"
+#---------------------------------------------------------------------------
+# What Resolume does to a plugin that no claim of the README's covers: reads a
+# source's alpha as straight (--alpha), keeps its own GL state bound across
+# InitGL, every draw and DeInitGL (--glstate), sends SetTime in milliseconds
+# and draws each instant more than once (--clock), deinitialises one plugin
+# while constructing the next (--construct, its own process: the first
+# constructor pays for the font list), and loads the plugin into a process that
+# must not grow a thread a spin (--worker).
+for check in alpha glstate clock worker construct; do
+	"$BUILD/jptest" --$check || fail "jptest --$check"
+done
+
+#---------------------------------------------------------------------------
+step "Repeat draws"
+#---------------------------------------------------------------------------
+# Resolume draws each instant two or more times (output, preview, thumbnails)
+# at the same host time, in milliseconds. A film drawn three times an instant
+# must be the film drawn once, byte for byte, through the unit vote, a slot
+# machine's jackpot and the shower that falls on it, for both plugins.
+once=$( mktemp ); thrice=$( mktemp )
+for flags in "" "--over"; do
+	film=( $flags --film 300 --size 160x90 --play 3 --set "Spin Time=0" --set "Result=Jackpot" --host-ms )
+	"$BUILD/jptest" "${film[@]}" > "$once" 2>/dev/null || fail "jptest ${film[*]}"
+	"$BUILD/jptest" "${film[@]}" --repeat 3 > "$thrice" 2>/dev/null || fail "jptest ${film[*]} --repeat 3"
+	cmp -s "$once" "$thrice" || fail "${flags:-source}: a film drawn three times an instant differs from one drawn once"
+	echo "ok   ${flags:---source}: 300 frames through a jackpot and its shower, drawn 3 times an instant = drawn once"
+done
+rm -f "$once" "$thrice"
+
+#---------------------------------------------------------------------------
 step "Offline (what CI runs)"
 #---------------------------------------------------------------------------
 # The no-GL subset, exactly as CI runs it, so the selector cannot rot here
@@ -269,6 +300,23 @@ step "Dead controls"
 #---------------------------------------------------------------------------
 # The only thing that catches a uniform whose name does not match the C++.
 python3 tools/sweep.py --build "$(basename "$BUILD")" || fail "a dead control"
+
+#---------------------------------------------------------------------------
+step "Arena presets"
+#---------------------------------------------------------------------------
+# The XML compiled into both plugins (presets/arena/**.xml) must be what
+# presets/arena.json says, built by the fleet kit in
+# stoatworks-backend/resolume-presets. The kit lives outside this repo, so a
+# machine without the backend checkout skips the check.
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	printf '   ok   presets/arena/**.xml agrees with presets/arena.json\n'
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
+fi
+
 
 #---------------------------------------------------------------------------
 step "Cost"

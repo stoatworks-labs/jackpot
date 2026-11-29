@@ -1,5 +1,7 @@
 #include "Jackpot.h"
 
+#include "ArenaPresets.h"
+
 #include "Diag.h"
 #include "GLState.h"
 #include "Shaders.h"
@@ -32,6 +34,12 @@ double wallSeconds()
 
 constexpr int kClockVotes       = 4;
 constexpr double kMaxFrameDelta = 0.25;///< host seconds; a bigger step is a jump
+/// Resolume draws each instant two or more times (output, preview,
+/// thumbnails), restating the same time. A draw whose host time moved by less
+/// than this is the last instant again; more than kMaxRepeats in a row is a
+/// stopped clock, and then every draw counts again. The fleet's guard.
+constexpr double kRepeatSeconds = 0.0005;
+constexpr int kMaxRepeats       = 8;
 constexpr double kCountUp       = 1.6; ///< seconds the win meter takes to count
 constexpr float kSpace          = 0.5f;///< a space's advance in H, = SPACE in Shaders.cpp (0.35 ran "31 6" together)
 constexpr int kBallSlots        = 192; ///< columns of the lottery's ball texture: this draw's, and the last's draining
@@ -117,6 +125,18 @@ bool Play::Idle() const
 }
 
 //---------------------------------------------------------------------------
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	jackpot::diag::init();
+	jackpot::diag::info( message );
+}
+} // namespace
+
 JackpotPlugin::JackpotPlugin( bool effect ) : isEffect( effect )
 {
 	SetMinInputs( isEffect ? 1 : 0 );
@@ -292,22 +312,138 @@ JackpotPlugin::JackpotPlugin( bool effect ) : isEffect( effect )
 		SetParamGroup( PT_MIX, "Over" );
 	}
 
+	//The reel symbols' atlas is painted once per process, by the first InitGL
+	//(SharedSymbols): never here (fleet host fact 5).
 	reelStops = { 0.0, 6.0, 12.0, 16.0, 4.0 };
-	symbols   = PaintSymbols();
+
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 JackpotPlugin::~JackpotPlugin()
 {
-	if( pendingCancel )
-		pendingCancel->store( true );
-	if( pending.valid() )
-		pending.wait();
-	ReapAbandoned( true );
+	//Cancels a play being planned (the planners poll it) and joins.
+	worker.Stop();
+}
+
+//---------------------------------------------------------------------------
+// The planner's worker.
+//---------------------------------------------------------------------------
+PlanWorker::~PlanWorker()
+{
+	Stop();
+}
+
+uint64_t PlanWorker::Submit( Job next )
+{
+	std::lock_guard< std::mutex > lock( mutex );
+	if( stopping )
+		return 0;
+	if( !thread.joinable() )
+	{
+		//Started here, by the first play, never in a constructor. A thread
+		//that will not start must not throw into the host's render call.
+		try
+		{
+			thread = std::thread( [ this ]() { Run(); } );
+		}
+		catch( ... )
+		{
+			return 0;
+		}
+	}
+	job          = std::move( next );
+	queued       = true;
+	queuedTicket = ++nextTicket;
+	cancel.store( true );//the job being planned, if any: superseded
+	wake.notify_one();
+	return queuedTicket;
+}
+
+void PlanWorker::Cancel()
+{
+	std::lock_guard< std::mutex > lock( mutex );
+	queued = false;
+	done   = false;
+	job    = nullptr;
+	cancel.store( true );
+}
+
+bool PlanWorker::Take( uint64_t ticket, Play& out )
+{
+	std::lock_guard< std::mutex > lock( mutex );
+	if( !done )
+		return false;
+	done = false;
+	if( doneTicket != ticket )
+		return false;//a superseded job's play
+	out = std::move( result );
+	return true;
+}
+
+void PlanWorker::Stop()
+{
+	{
+		std::lock_guard< std::mutex > lock( mutex );
+		stopping = true;
+		queued   = false;
+		job      = nullptr;
+		cancel.store( true );
+	}
+	wake.notify_one();
+	if( thread.joinable() )
+		thread.join();
+}
+
+void PlanWorker::Run()
+{
+	std::unique_lock< std::mutex > lock( mutex );
+	for( ;; )
+	{
+		wake.wait( lock, [ this ]() { return stopping || queued; } );
+		if( stopping )
+			return;
+		const Job planning    = std::move( job );
+		job                   = nullptr;
+		const uint64_t ticket = queuedTicket;
+		queued                = false;
+		cancel.store( false );
+		lock.unlock();
+		Play planned;
+		try
+		{
+			planned = planning( &cancel );
+		}
+		catch( ... )
+		{
+			//Nothing to show: a play of no game, which the render thread drops.
+			planned      = Play {};
+			planned.game = Game::Count;
+		}
+		lock.lock();
+		//Superseded or cancelled while it ran: its play is not wanted.
+		if( !cancel.load() && !queued && !stopping )
+		{
+			result     = std::move( planned );
+			doneTicket = ticket;
+			done       = true;
+		}
+	}
 }
 
 //---------------------------------------------------------------------------
 FFResult JackpotPlugin::InitGL( const FFGLViewportStruct* vp )
 {
+	//Compiling through ffglex, building the quad and the shower's vertex
+	//array leave the program, the vertex array and the array buffer at 0, and
+	//the textures are made on whatever unit is active: all of it the host's,
+	//and all of it put back.
+	HostGLState restore;
+
+	//The log folder is made here, by the first log line's init, never in the
+	//constructor (fleet host fact 5: a constructor takes microseconds and
+	//touches no disk).
 	diag::init();
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR ) + " renderer=" + glStringOrUnknown( GL_RENDERER )
 	            + " version=" + glStringOrUnknown( GL_VERSION ) );
@@ -381,6 +517,9 @@ FFResult JackpotPlugin::InitGL( const FFGLViewportStruct* vp )
 	glBindVertexArray( 0 );
 	glBindBuffer( GL_ARRAY_BUFFER, 0 );
 
+	//The reel symbols, painted the first time any instance in this process
+	//gets here (tens of milliseconds, once), and shared from then on.
+	(void)SharedSymbols();
 	fontDirty = atlasUploadDirty = symbolsUploadDirty = true;
 	diag::info( isEffect ? "initialised (Over)" : "initialised (source)" );
 	return CFFGLPlugin::InitGL( vp );
@@ -388,6 +527,8 @@ FFResult JackpotPlugin::InitGL( const FFGLViewportStruct* vp )
 
 FFResult JackpotPlugin::DeInitGL()
 {
+	//Freeing the programs and the quad unbinds them: the host's put back.
+	HostGLState restore;
 	for( auto& p : programs )
 		p.FreeGLResources();
 	showerProgram.FreeGLResources();
@@ -414,15 +555,62 @@ FFResult JackpotPlugin::DeInitGL()
 }
 
 //---------------------------------------------------------------------------
-void JackpotPlugin::UpdateClock()
+// The same instant, drawn again? Compared on the clock that is driving: the
+// host's number when there is one (before its unit is settled, any change at
+// all is a new instant, because the wall clock moves between two draws of the
+// same one), the wall clock when there is none. A repeat moves no clock: not
+// `now`, and not the readings the next frame and the next unit vote are
+// measured from. Every game is played back by time, so a repeat draws the
+// instant again; what it must not do is step the shower, shorten the wall
+// interval a vote is taken over, or, before the unit is settled, play the
+// wall clock on between two draws of one instant (up to 0.2.0 it did all
+// three, and repeats late in a frame kept Resolume's milliseconds from ever
+// being voted on, so a spin ran on the wall clock for good).
+//---------------------------------------------------------------------------
+bool JackpotPlugin::IsRepeatDraw( double wallNow )
 {
-	const double wallNow = wallSeconds();
+	const double raw     = hostTime;
+	const bool hostTicks = raw >= 0.0;
+	bool candidate       = false;
+	if( counted )
+	{
+		if( hostTicks && lastRawTime >= 0.0 )
+		{
+			const double rawStep = raw - lastRawTime;
+			candidate = clockScale != 0.0 ? rawStep >= 0.0 && rawStep * clockScale < kRepeatSeconds : rawStep == 0.0;
+		}
+		else if( !hostTicks && lastRawTime < 0.0 )
+		{
+			const double wallStep = wallNow - lastWallTime;
+			candidate             = wallStep >= 0.0 && wallStep < kRepeatSeconds;
+		}
+	}
+	if( candidate )
+	{
+		if( repeatRun <= kMaxRepeats )
+			++repeatRun;
+		if( repeatRun <= kMaxRepeats )
+		{
+			++repeatDraws;
+			return true;
+		}
+	}
+	else
+		repeatRun = 0;
+	counted = true;
+	return false;
+}
+
+void JackpotPlugin::UpdateClock( double wallNow )
+{
 	if( wallStart < 0.0 )
 		wallStart = wallNow;
 	const double raw = hostTime;
 
-	//Resolume has been seen sending seconds and milliseconds through SetTime:
-	//vote on the unit against the wall clock (rosette's code, via boreal).
+	//Resolume sends milliseconds (Arena 7.27.1 and 7.29), the harness and the
+	//SDK's header seconds: vote on the unit against the wall clock (rosette's
+	//code, via boreal), between counted draws only, so a repeat cannot
+	//shorten the wall interval a vote is measured over.
 	if( clockScale == 0.0 && raw >= 0.0 && lastRawTime >= 0.0 && lastWallTime >= 0.0 )
 	{
 		const double hostDelta = raw - lastRawTime;
@@ -437,7 +625,7 @@ void JackpotPlugin::UpdateClock()
 			if( secondsVotes >= kClockVotes || millisVotes >= kClockVotes )
 			{
 				clockScale = millisVotes > secondsVotes ? 0.001 : 1.0;
-				lastNow    = -1.0;
+				lastNow    = -1.0;//the unit changed under us: no step across it
 			}
 		}
 	}
@@ -606,22 +794,6 @@ Play JackpotPlugin::MakePlayFor( Game game, bool rest ) const
 	return p;
 }
 
-void JackpotPlugin::ReapAbandoned( bool wait )
-{
-	for( size_t i = 0; i < abandoned.size(); )
-	{
-		if( wait || abandoned[ i ].wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready )
-		{
-			if( wait )
-				abandoned[ i ].wait();
-			abandoned.erase( abandoned.begin() + static_cast< long >( i ) );
-			abandonedCancel.erase( abandonedCancel.begin() + static_cast< long >( i ) );
-		}
-		else
-			++i;
-	}
-}
-
 void JackpotPlugin::StartPlay()
 {
 	const Game game = CurrentGame();
@@ -633,11 +805,12 @@ void JackpotPlugin::StartPlay()
 	}
 	++playIndex;
 	lastPlayRequest = clock;
-	if( pending.valid() )
+	//A play still being planned is superseded, and Take never hands over a
+	//superseded job's play.
+	if( pendingTicket != 0 )
 	{
-		pendingCancel->store( true );
-		abandoned.push_back( std::move( pending ) );
-		abandonedCancel.push_back( pendingCancel );
+		worker.Cancel();
+		pendingTicket = 0;
 	}
 	//The slot machine's plan is a schedule, not a simulation: microseconds.
 	//Everything else plans on a worker unless the harness asks otherwise.
@@ -654,50 +827,56 @@ void JackpotPlugin::StartPlay()
 		return;
 	}
 	//The requests read the current play for continuity (the rotor's angle,
-	//the dice on the table), so they are built here, on the render thread.
-	Play seed;
-	seed.game = game;
-	pendingCancel = std::make_shared< std::atomic< bool > >( false );
-	auto cancel   = pendingCancel;
-	const double pressed = clock;
+	//the dice on the table), so they are built here, on the render thread,
+	//and the job captures them by value: nothing of the plugin's.
+	PlanWorker::Job job;
 	switch( game )
 	{
 	case Game::Roulette:
 	{
 		const roulette::Request r = RouletteRequest();
-		pending = std::async( std::launch::async, [ r, cancel, pressed ]() { Play p; p.game = Game::Roulette; p.roulette = roulette::MakePlan( r, cancel.get() ); (void)pressed; return p; } );
+		job = [ r ]( const std::atomic< bool >* cancel ) { Play p; p.game = Game::Roulette; p.roulette = roulette::MakePlan( r, cancel ); return p; };
 		break;
 	}
 	case Game::MoneyWheel:
 	{
 		const wheel::Request r = WheelRequest();
-		pending = std::async( std::launch::async, [ r, cancel ]() { Play p; p.game = Game::MoneyWheel; p.wheel = wheel::MakePlan( r, cancel.get() ); return p; } );
+		job = [ r ]( const std::atomic< bool >* cancel ) { Play p; p.game = Game::MoneyWheel; p.wheel = wheel::MakePlan( r, cancel ); return p; };
 		break;
 	}
 	case Game::Craps:
 	{
 		const craps::Request r = CrapsRequest();
-		pending = std::async( std::launch::async, [ r, cancel ]() { Play p; p.game = Game::Craps; p.craps = craps::MakePlan( r, cancel.get() ); return p; } );
+		job = [ r ]( const std::atomic< bool >* cancel ) { Play p; p.game = Game::Craps; p.craps = craps::MakePlan( r, cancel ); return p; };
 		break;
 	}
 	case Game::Lottery:
 	default:
 	{
 		const lottery::Request r = LotteryRequest();
-		pending = std::async( std::launch::async, [ r, cancel ]() { Play p; p.game = Game::Lottery; p.lottery = lottery::MakePlan( r, cancel.get() ); return p; } );
+		job = [ r ]( const std::atomic< bool >* cancel ) { Play p; p.game = Game::Lottery; p.lottery = lottery::MakePlan( r, cancel ); return p; };
 		break;
 	}
 	}
-	pendingPressed = pressed;
+	pendingPressed = clock;
+	pendingTicket  = worker.Submit( job );
+	if( pendingTicket == 0 )
+	{
+		//No worker (its thread would not start): plan here, as the harness does.
+		play        = job( nullptr );
+		playStart   = clock;
+		restHandled = false;
+		++playsStarted;
+	}
 }
 
 void JackpotPlugin::Relayout()
 {
-	if( pending.valid() )
+	//A play being planned for the table as it was is dropped.
+	if( pendingTicket != 0 )
 	{
-		pendingCancel->store( true );
-		abandoned.push_back( std::move( pending ) );
-		abandonedCancel.push_back( pendingCancel );
+		worker.Cancel();
+		pendingTicket = 0;
 	}
 	//Carry the turning wheels across a change of game.
 	if( play.game == Game::Roulette )
@@ -765,7 +944,7 @@ void JackpotPlugin::OnRest()
 	            + std::to_string( play.Clock().warp ) );
 }
 
-void JackpotPlugin::Tick( double dt )
+void JackpotPlugin::Tick( double dt, bool repeat )
 {
 	clock += dt;
 	frameDt = dt > 0.0 ? dt : frameDt;
@@ -774,7 +953,7 @@ void JackpotPlugin::Tick( double dt )
 
 	//A new game, or a change that alters what is at rest before the first play,
 	//lays the table out again at once.
-	const bool idle    = play.Idle() && !pending.valid();
+	const bool idle    = play.Idle() && pendingTicket == 0;
 	const bool changed = params[ PT_REELS ] != layoutKey[ 0 ] || params[ PT_SYMBOLS ] != layoutKey[ 1 ] || params[ PT_WHEEL ] != layoutKey[ 2 ]
 	                     || params[ PT_BALLS ] != layoutKey[ 3 ] || ( idle && game == Game::Craps && ( params[ PT_RESULT ] != layoutKey[ 4 ] || params[ PT_FIXED_NUMBER ] != layoutKey[ 5 ] ) );
 	//A new money wheel (Segments, the file, Lines, Short File, Seed on a
@@ -784,7 +963,7 @@ void JackpotPlugin::Tick( double dt )
 	//wheel changes at once; Play always takes the new one (StartPlay).
 	//Relaying out before OnRest lost the spin's result entirely.
 	const bool showing = !play.Idle() && ( !restHandled || clock - playStart < play.Clock().duration + kBannerFor );
-	const bool newFace = game == Game::MoneyWheel && play.game == Game::MoneyWheel && play.wheel.request.face != wheelFace && !pending.valid()
+	const bool newFace = game == Game::MoneyWheel && play.game == Game::MoneyWheel && play.wheel.request.face != wheelFace && pendingTicket == 0
 	                     && ( flags.faceSwapAtOnce ? ( play.Idle() || clock - playStart >= play.Clock().duration ) : !showing );
 	if( !laidOut || static_cast< int >( game ) != layoutGame || ( idle && changed ) || newFace )
 		Relayout();
@@ -805,13 +984,13 @@ void JackpotPlugin::Tick( double dt )
 	if( autoOn && !autoWas )
 		lastPlayRequest = -1e30;
 	autoWas = autoOn;
-	if( autoOn && !pending.valid() && clock - lastPlayRequest >= IntervalFromParam( params[ PT_INTERVAL ] ) )
+	if( autoOn && pendingTicket == 0 && clock - lastPlayRequest >= IntervalFromParam( params[ PT_INTERVAL ] ) )
 		StartPlay();
 
-	if( pending.valid() && pending.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready )
+	Play next;
+	if( pendingTicket != 0 && worker.Take( pendingTicket, next ) )
 	{
-		Play next = pending.get();
-		pendingCancel.reset();
+		pendingTicket = 0;
 		if( next.game == CurrentGame() )
 		{
 			play = std::move( next );
@@ -822,12 +1001,15 @@ void JackpotPlugin::Tick( double dt )
 			++playsStarted;
 		}
 	}
-	ReapAbandoned( false );
-
 	if( !restHandled && !play.Idle() && clock - playStart >= play.Clock().duration )
 		OnRest();
 
-	//The shower: settings every frame, then the physics.
+	//The shower: settings, then the physics, on a counted draw only. A repeat
+	//of the instant (the preview, the output, a thumbnail) steps nothing and
+	//culls nothing, so every draw of an instant shows the same pieces,
+	//whatever size each is drawn at; a Shower Now press waits for the next.
+	if( repeat )
+		return;
 	shower.settings.pattern = static_cast< Pattern >( OptionIndex( params[ PT_PATTERN ], static_cast< int >( Pattern::Count ) ) );
 	shower.settings.pieces  = static_cast< Pieces >( OptionIndex( params[ PT_PIECES ], static_cast< int >( Pieces::Count ) ) );
 	shower.settings.rate    = AmountFromParam( params[ PT_AMOUNT ] );
@@ -934,7 +1116,7 @@ void JackpotPlugin::UploadSymbols()
 	glGetIntegerv( GL_UNPACK_ALIGNMENT, &alignment );
 	glPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
 	glBindTexture( GL_TEXTURE_2D, symbolTexture );
-	glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, SymbolAtlas::kWidth, SymbolAtlas::kHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, symbols.rgba.data() );
+	glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, SymbolAtlas::kWidth, SymbolAtlas::kHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, SharedSymbols().rgba.data() );
 	glGenerateMipmap( GL_TEXTURE_2D );
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR );
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
@@ -973,6 +1155,7 @@ void JackpotPlugin::SetCommonUniforms( FFGLShader& shader, int width, int height
 		shader.Set( "ClipScale", 1.0f, 1.0f );
 	shader.Set( "Clip", 0 );
 	shader.Set( "Atlas", 1 );
+	shader.Set( "ShowerPieces", 5 );
 }
 
 std::string JackpotPlugin::BoardText() const
@@ -1482,7 +1665,11 @@ void JackpotPlugin::DrawLottery( FFGLShader& shader, double t, int width, int he
 	shader.Set( "Air", static_cast< float >( p.Air( t ) ) );
 	SetTextUniforms( shader, {} );
 }
-void JackpotPlugin::DrawShower( int width, int height, GLint hostFbo )
+/// The shower's pieces, into their own buffer with depth (premultiplied,
+/// linear), before the game is drawn: the source's game pass composes them
+/// over the game in its shader (finish(), ShowerOver), the Over's composite
+/// pass after it. Leaves the host's framebuffer and viewport bound.
+void JackpotPlugin::DrawShowerPieces( int width, int height, GLint hostFbo, const GLint* hostViewport )
 {
 	const std::vector< Piece >& pieces = shower.Pieces();
 	const int count = std::min( static_cast< int >( pieces.size() ), Shower::kMaxPieces );
@@ -1504,20 +1691,15 @@ void JackpotPlugin::DrawShower( int width, int height, GLint hostFbo )
 		d[ 10 ] = static_cast< float >( p.colour );
 		d[ 11 ] = static_cast< float >( std::clamp( p.fade, 0.0, 1.0 ) );
 	}
-	const GLint* hostViewport = nullptr;
-	GLint viewport[ 4 ];
-	glGetIntegerv( GL_VIEWPORT, viewport );
-	hostViewport = viewport;
 
-	//The pieces, into their own buffer with depth.
 	glBindFramebuffer( GL_FRAMEBUFFER, showerFbo );
 	glViewport( 0, 0, width, height );
 	glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
 	glClearDepth( 1.0 );
+	glDepthMask( GL_TRUE );
 	glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
 	glEnable( GL_DEPTH_TEST );
 	glDepthFunc( GL_LESS );
-	glDepthMask( GL_TRUE );
 	glDisable( GL_BLEND );
 	glBindBuffer( GL_ARRAY_BUFFER, showerVbo );
 	glBufferSubData( GL_ARRAY_BUFFER, 0, static_cast< GLsizeiptr >( data.size() * sizeof( float ) ), data.data() );
@@ -1545,19 +1727,25 @@ void JackpotPlugin::DrawShower( int width, int height, GLint hostFbo )
 		glBindVertexArray( 0 );
 	}
 	glDisable( GL_DEPTH_TEST );
-
-	//Over the frame, premultiplied.
 	glBindFramebuffer( GL_FRAMEBUFFER, static_cast< GLuint >( hostFbo ) );
 	glViewport( hostViewport[ 0 ], hostViewport[ 1 ], hostViewport[ 2 ], hostViewport[ 3 ] );
+}
+
+/// The Over's shower: its pieces over the frame, premultiplied, at Mix. (The
+/// source composes them in its game pass instead, and writes straight alpha.)
+void JackpotPlugin::CompositeShower( int width, int height, GLint hostFbo, const GLint* hostViewport )
+{
+	//Where the game pass drew: the input's size, at the host's origin.
+	glBindFramebuffer( GL_FRAMEBUFFER, static_cast< GLuint >( hostFbo ) );
+	glViewport( hostViewport[ 0 ], hostViewport[ 1 ], width, height );
 	glEnable( GL_BLEND );
 	glBlendFunc( GL_ONE, GL_ONE_MINUS_SRC_ALPHA );
 	{
 		ScopedShaderBinding binding( compositeProgram.GetGLID() );
 		compositeProgram.Set( "Pieces", 0 );
-		compositeProgram.Set( "Strength", isEffect ? std::clamp( params[ PT_MIX ], 0.0f, 1.0f ) : 1.0f );
+		compositeProgram.Set( "Strength", std::clamp( params[ PT_MIX ], 0.0f, 1.0f ) );
 		bindUnit( 0, showerColour );
 		quad.Draw();
-		unbindTextureUnits( 1 );
 	}
 	glDisable( GL_BLEND );
 }
@@ -1576,28 +1764,38 @@ FFResult JackpotPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 		input = pgl->inputTextures[ 0 ];
 	}
 
-	ScopedGLState restore;
-	const GLint* hostViewport = restore.saved.viewport;
-	const int width           = input ? static_cast< int >( input->Width ) : hostViewport[ 2 ];
-	const int height          = input ? static_cast< int >( input->Height ) : hostViewport[ 3 ];
+	HostGLState restore;
+	const GLint* hostViewport = restore.viewport;
+	//The framebuffer the host has bound to draw into: the one every pass of
+	//ours that is not the shower's own draws to (in Resolume, pgl->HostFBO).
+	const GLint hostFbo = restore.drawFramebuffer;
+	const int width     = input ? static_cast< int >( input->Width ) : hostViewport[ 2 ];
+	const int height    = input ? static_cast< int >( input->Height ) : hostViewport[ 3 ];
 	if( width <= 0 || height <= 0 )
 		return FF_FAIL;
-	glDisable( GL_BLEND );
 
 	//Time: frame-relative, so Resolume's huge float clock never reaches the
 	//shader; a backwards or large step (a clip trigger, a scrub) passes none.
-	UpdateClock();
-	double dt = 0.0;
-	if( lastNow >= 0.0 )
+	//A repeat (the same instant again) passes none either and moves no clock.
+	//Tick still runs on one with no time: a press or a new game between two
+	//draws of an instant is acted on at that instant.
+	const double wallNow = wallOverride >= 0.0 ? wallOverride : wallSeconds();
+	const bool repeat    = IsRepeatDraw( wallNow );
+	double dt            = 0.0;
+	if( !repeat )
 	{
-		const double step = now - lastNow;
-		if( step > 0.0 && step <= kMaxFrameDelta )
-			dt = step;
+		UpdateClock( wallNow );
+		if( lastNow >= 0.0 )
+		{
+			const double step = now - lastNow;
+			if( step > 0.0 && step <= kMaxFrameDelta )
+				dt = step;
+		}
+		lastNow = now;
+		shower.settings.aspect = static_cast< double >( width ) / height;
 	}
-	lastNow = now;
 	transport.Advance( dt );
-	shower.settings.aspect = static_cast< double >( width ) / height;
-	Tick( dt );
+	Tick( dt, repeat );
 
 	//Everything allocated and uploaded before anything is bound to draw.
 	if( fontDirty )
@@ -1631,19 +1829,24 @@ FFResult JackpotPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 		glFramebufferRenderbuffer( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, showerDepth );
 		if( glCheckFramebufferStatus( GL_FRAMEBUFFER ) != GL_FRAMEBUFFER_COMPLETE )
 			diag::error( "the shower's framebuffer is incomplete" );
-		glBindFramebuffer( GL_FRAMEBUFFER, pgl->HostFBO );
+		glBindFramebuffer( GL_FRAMEBUFFER, static_cast< GLuint >( hostFbo ) );
 		showerWidth  = width;
 		showerHeight = height;
 	}
+	if( showerOn )
+		DrawShowerPieces( width, height, hostFbo, hostViewport );
 
 	//-------------------------------------------------------------------
-	// The game, straight onto the host's framebuffer.
+	// The game, straight onto the host's framebuffer; on the source, with the
+	// shower composed over it and written as straight alpha.
 	//-------------------------------------------------------------------
-	const double t = clock - playStart;
+	const bool showerInGame = showerOn && !isEffect;
+	const double t          = clock - playStart;
 	{
 		FFGLShader& shader = programs[ static_cast< int >( game ) ];
 		ScopedShaderBinding shaderBinding( shader.GetGLID() );
 		SetCommonUniforms( shader, width, height, input );
+		shader.Set( "ShowerOver", showerInGame ? 1 : 0 );
 		switch( play.game == game ? game : Game::ShowerOnly )
 		{
 		case Game::Slots: DrawSlots( shader, t ); break;
@@ -1656,14 +1859,14 @@ FFResult JackpotPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 		bindUnit( 0, input != nullptr ? input->Handle : blankTexture );
 		bindUnit( 1, atlasTexture );
 		bindUnit( 2, symbolTexture );
+		bindUnit( 5, showerInGame ? showerColour : blankTexture );
+		glActiveTexture( GL_TEXTURE0 );
 		glViewport( hostViewport[ 0 ], hostViewport[ 1 ], width, height );
 		quad.Draw();
-		unbindTextureUnits( 5 );
-		glActiveTexture( GL_TEXTURE0 );
 	}
 
-	if( showerOn )
-		DrawShower( width, height, static_cast< GLint >( pgl->HostFBO ) );
+	if( showerOn && isEffect )
+		CompositeShower( width, height, hostFbo, hostViewport );
 	return FF_SUCCESS;
 }
 

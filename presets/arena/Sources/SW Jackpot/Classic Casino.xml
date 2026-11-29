@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Classic Casino" uniqueId="JP01" className="SW Jackpot">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <VideoSource storage="0" name="VideoSource" type="GeneratorVideoSource">
+    <RenderPass name="SW Jackpot" type="FFGLGenerator" uniqueTypeId="JP01" uniqueId="2825209537887" baseType="Generator">
+      <Params name="Params">
+        <ParamChoice name="Symbols" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamChoice name="Shower" T="FLOAT" default="1" value="1" storeChoices="0"/>
+        <ParamChoice name="Pattern" T="FLOAT" default="0" value="1" storeChoices="0"/>
+        <ParamChoice name="Pieces" T="FLOAT" default="2" value="0" storeChoices="0"/>
+        <ParamRange name="Amount" T="DOUBLE" default="0.44999998807907104" value="0.45">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Piece Size" T="DOUBLE" default="0.4771212637424469" value="0.477">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <Param name="Pile" T="BOOL" default="1" value="1"/>
+        <ParamChoice name="Backdrop" T="FLOAT" default="2" value="1" storeChoices="0"/>
+        <ParamRange name="Felt Colour" T="DOUBLE" default="0.03999999910593033" value="0.04">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Felt_Green" T="DOUBLE" default="0.36000001430511475" value="0.36">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Felt_Blue" T="DOUBLE" default="0.18000000715255737" value="0.18">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Accent Colour" T="DOUBLE" default="0.6600000262260437" value="0.66">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Accent_Green" T="DOUBLE" default="0.05000000074505806" value="0.05">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Accent_Blue" T="DOUBLE" default="0.07000000029802322" value="0.07">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Lights" T="DOUBLE" default="0.800000011920929" value="0.8">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <Param name="Display" T="BOOL" default="1" value="1"/>
+        <ParamRange name="Light Angle" T="DOUBLE" default="0.375" value="0.375">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Tilt" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="JP01"/>
+    </RenderPass>
+  </VideoSource>
+</Preset>

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(Jackpot
-    VERSION 0.2.0
+    VERSION 0.2.1
     LANGUAGES CXX
 )
 
@@ -95,12 +95,21 @@ add_library(jackpot_core OBJECT
     source/Shaders.cpp
     source/Jackpot.h
     source/Jackpot.cpp
+    source/ArenaPresets.h
+    source/ArenaPresets.cpp
 )
 
 target_include_directories(jackpot_core PUBLIC source external/stb)
 target_link_libraries(jackpot_core PUBLIC ffgl::sdk)
 target_compile_definitions(jackpot_core PUBLIC JACKPOT_VERSION="${PROJECT_VERSION}")
 set_target_properties(jackpot_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Arena-native presets (presets/arena/**.xml, built by arena_presets.py),
+# written into Resolume's preset folder on first load under a ledger keyed by
+# JP01. See source/ArenaPresets.h.
+# Anywhere but Resolume it writes nothing.
+include(cmake/ArenaPresets.cmake)
+arena_presets_embed(jackpot_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" JP01)
 
 # The planners simulate thousands of steps per play on a worker, and the shower
 # steps live every frame; -O2 is what they are measured at, whatever the build

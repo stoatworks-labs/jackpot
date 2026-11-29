@@ -35,6 +35,11 @@
  *     back through the SDK's host getters — the panel below is built from
  *     them, not from a list typed here — and forwards SetFloatParameter,
  *     SetTextParameter, SetTime and ProcessOpenGL, as tools/jptest's Rig does.
+ *     The plugin draws into a framebuffer of the page's (the host's, as
+ *     Resolume's is), and the page copies that to the canvas. SW Jackpot's
+ *     output is straight colour with alpha, as Resolume reads a source's, so
+ *     the copy premultiplies it (the canvas is premultiplied); SW Jackpot
+ *     Over's is premultiplied already and is copied as it is.
  *   - **Four GL entry points** (demo/wasm/gl_shim.cpp). glShaderSource: the
  *     plugin hands GL desktop GLSL 4.10; `shaderSource()` below refuses any
  *     text that is not byte-for-byte one of this page's copies of the
@@ -44,7 +49,8 @@
  *     else. glEnable / glDisable / glIsEnabled: GL_PROGRAM_POINT_SIZE, which
  *     the plugin saves and restores every frame, does not exist in WebGL2.
  *   - **Planning on the page's thread.** The plugin plans roulette, the money
- *     wheel, craps and the lottery with std::async; this module has no
+ *     wheel, craps and the lottery on a worker thread of its own, started at
+ *     the first such play; this module has no
  *     threads, so glue.cpp calls the plugin's own SetSynchronousForTest(true),
  *     as its harness does, and the frame after a press waits for the planner.
  *   - **The panel's read-outs.** The number beside a slider is Controls.cpp's
@@ -380,12 +386,57 @@ function hostValue(p, v) {
   }
 }
 
+// The page's copy of the plugin's framebuffer to the canvas. The source's
+// output is straight colour with alpha (Resolume reads a source's that way; a
+// wheel's or a chip's edge is its own colour at part alpha), the canvas is
+// premultiplied, so it is premultiplied here, texel for texel. The effect's is
+// premultiplied in and out, and is copied unchanged. This is the page's GLSL,
+// not the plugin's.
+const PRESENT_VERTEX = `#version 300 es
+void main()
+{
+	vec2 p = vec2( gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0 );
+	gl_Position = vec4( p, 0.0, 1.0 );
+}
+`;
+const PRESENT_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D Host;
+uniform int Straight;
+out vec4 fragColor;
+void main()
+{
+	vec4 c = texelFetch( Host, ivec2( gl_FragCoord.xy ), 0 );
+	fragColor = Straight == 1 ? vec4( c.rgb * c.a, c.a ) : c;
+}
+`;
+
+function compilePresent(gl) {
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, PRESENT_VERTEX], [gl.FRAGMENT_SHADER, PRESENT_FRAGMENT]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new GLError(`the page’s present pass would not compile: ${gl.getShaderInfoLog(shader)}`);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new GLError(`the page’s present pass would not link: ${gl.getProgramInfoLog(program)}`);
+  return program;
+}
+
 function createRenderer(gl) {
   // emscripten's GL library, pointed at the kit's context. Nothing is turned
   // on behind the kit's back: no extensions are enabled on its behalf.
   const handle = core.GL.registerContext(gl, { majorVersion: 2, minorVersion: 0, enableExtensionsByDefault: false });
   core.GL.makeContextCurrent(handle);
   core._jp_prepare_log();
+
+  const present = compilePresent(gl);
+  const presentHost = gl.getUniformLocation(present, 'Host');
+  const presentStraight = gl.getUniformLocation(present, 'Straight');
+  const presentVao = gl.createVertexArray();
 
   let instance = 0;
   let variant = null;
@@ -395,6 +446,56 @@ function createRenderer(gl) {
   let frames = 0;
   let plays = 0;
   let planFrameMs = null;
+
+  // The host's framebuffer, as Resolume hands one to ProcessOpenGL: RGBA8, the
+  // raster's size, in emscripten's tables so the plugin's saved-state readback
+  // (glGet of the binding) names it and its restore binds it back.
+  const target = { texture: null, fbo: null, width: 0, height: 0, textureName: 0, fboName: 0 };
+  function ensureTarget(width, height) {
+    if (target.fbo && target.width === width && target.height === height) return;
+    if (target.fbo) {
+      core.GL.framebuffers[target.fboName] = null;
+      core.GL.textures[target.textureName] = null;
+      gl.deleteFramebuffer(target.fbo);
+      gl.deleteTexture(target.texture);
+    }
+    target.texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, target.texture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    target.fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new GLError('the host framebuffer is incomplete');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    target.textureName = core.GL.getNewId(core.GL.textures);
+    core.GL.textures[target.textureName] = target.texture;
+    target.texture.name = target.textureName;
+    target.fboName = core.GL.getNewId(core.GL.framebuffers);
+    core.GL.framebuffers[target.fboName] = target.fbo;
+    target.fbo.name = target.fboName;
+    target.width = width;
+    target.height = height;
+  }
+
+  /** The host's framebuffer onto the canvas, premultiplying the source's. */
+  function toCanvas(width, height) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.BLEND);
+    gl.useProgram(present);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, target.texture);
+    gl.uniform1i(presentHost, 0);
+    gl.uniform1i(presentStraight, variant === 'over' ? 0 : 1);
+    gl.bindVertexArray(presentVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.useProgram(null);
+  }
 
   /** A kit texture under a GL name the plugin can bind, in emscripten's tables. */
   function glName(texture) {
@@ -452,11 +553,17 @@ function createRenderer(gl) {
       if (!instance || wanted !== variant) start(wanted ?? 'source', width, height);
       push(params);
       const clip = variant === 'over' ? glName(input.texture) : 0;
+      ensureTarget(width, height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
       const before = performance.now();
       if (!core._jp_process(instance, time, clip, input.width, input.height)) {
         throw new GLError('The plugin’s ProcessOpenGL failed.');
       }
       const spent = performance.now() - before;
+      toCanvas(width, height);
       readBack(params);
       // The frame a play started on is the frame its plan was made on: the
       // page's measurement of how long the page's thread waited for it.
@@ -544,7 +651,7 @@ const mounted = mountDemo({
   differences: [
     'This page runs the plugin rather than a port of it. jackpot-core.wasm is source/Jackpot.cpp — the plugin class: its constructor, clock, Play and Auto Play, the requests it makes, the wheel file, font resolution, the uploads and every uniform — and everything it calls: the five planners and their physics (Slots, Roulette, MoneyWheel, Craps on polyhedral’s dice engine, Lottery), the shower and its pile, WheelFace, FileBytes, SymbolArt, Typeface, Controls, Common, Shaders and Diag, with the FFGL SDK’s CFFGLPlugin, parameter bookkeeping, FFGLShader and FFGLScreenQuad, all compiled unmodified by emscripten (demo/tools/build-wasm.sh). Only the two registration files are left out; the page constructs the plugin itself, as the plugin’s harness does. The panel is read back from the plugin’s own declarations through the SDK’s host getters, and the numbers beside the sliders are Controls.cpp’s conversions, compiled in; their units and every tooltip are this page’s.',
     'The GLSL is the plugin’s: demo/shaders.js is spliced from source/Shaders.cpp, with the plugin’s own list of the eight programs it compiles (shaders::Programs()), and the repository’s verify script fails if a character differs. At start-up the page also requires each text the compiled plugin hands to glShaderSource to equal one of those programs, and refuses to compile anything else. The kit’s port() then changes the version line and adds the ES precision defaults. GL is emscripten’s WebGL2 library on this page’s context, not a GL 4.1 driver, and four entry points are the page’s (demo/wasm/gl_shim.cpp): glShaderSource, for that check and port, and glEnable, glDisable and glIsEnabled, because GL_PROGRAM_POINT_SIZE — state the plugin saves and restores each frame, as a plugin in Resolume must — does not exist in WebGL2. It reads as off here; the plugin draws no points.',
-    'A play is planned on the page’s thread. The plugin plans roulette, the money wheel, craps and the lottery on a worker thread (std::async) and starts the play a frame or two after the press, back-dated to it; this WebAssembly has no threads, so the page switches on the plugin’s own synchronous planning (SetSynchronousForTest, the switch its harness uses), and the frame after a press waits for the planner. The line under the picture says how long that frame took. On the plugin’s Mac the planners take about 13 ms (roulette), 47 ms (the lottery, 49 balls) and 55 ms (the money wheel); the slot machine’s plan is a schedule and takes microseconds in both.',
+    'A play is planned on the page’s thread. The plugin plans roulette, the money wheel, craps and the lottery on a worker thread of its own (one for the life of the instance, started at the first such play) and starts the play a frame or two after the press, back-dated to it; this WebAssembly has no threads, so the page switches on the plugin’s own synchronous planning (SetSynchronousForTest, the switch its harness uses), and the frame after a press waits for the planner. The line under the picture says how long that frame took. On the plugin’s Mac the planners take about 13 ms (roulette), 47 ms (the lottery, 49 balls) and 55 ms (the money wheel); the slot machine’s plan is a schedule and takes microseconds in both.',
     'No host transport. Nothing on this page calls SetBeatInfo, so Land On’s Beat and Bar fall on the plugin’s own bar clock at the 120 BPM it starts with (Transport.h), as they would in a host that never sends one. In Resolume they follow the composition’s tempo.',
     'No installed fonts. The plugin lists every font on the machine; a web page cannot read them, and the plugin’s own scan of the font folders finds none in the page’s in-memory file system, so Font offers Built-in alone. Font File takes a .ttf, .otf, .ttc or .otc you pick: it is written into that in-memory file system and loaded by the plugin’s own loader through stb_truetype. Font Name looks a family up in the same empty list, so any name falls back to the built-in face and is kept as typed.',
     'Wheel File is a .txt you pick, written into the page’s memory and read by the plugin’s own loader (FileBytes, WheelFace): the decoding, the markers, the emoji, the draw and the fallbacks are all the plugin’s. “Example” loads the repository’s tools/fixtures/showcase.txt, the README’s example, served byte for byte (verify.sh checks it) — and also sets Game to Money Wheel and Segments to 12, as the button says. In Resolume a file parameter is a path on the disk; here the path is in the page’s memory, so Copy link does not carry either file. Nothing you load leaves this page.',
@@ -552,6 +659,7 @@ const mounted = mountDemo({
     'The same Seed draws the same RESULTS here as in the plugin on a Mac or on Windows: they come from an integer generator or from Fixed Number. A spin’s path is not promised to be the same — WebAssembly has no fused multiply-add and its maths library is not Apple’s — exactly as the plugin’s AGENTS.md says of any two compilers. When this page was built it was compared with the plugin’s own harness, jptest (built by Apple clang on a Mac, with and without fused multiply-adds), frame for frame on jptest’s 60 fps clock through the same calls (demo/tools/crosscheck): eight plays — a slot jackpot, five reels at random, roulette on a fixed 17, the money wheel’s jackpot, a wheel file of twelve in order, craps on a fixed 11, the lottery, and a shower on its own — each showed the same result on both. The slot machine, roulette, the money wheel and craps also took the same paths: their frames matched jptest’s to within 2/255 on at least 99.6% of pixels, drawn here through Chrome on the Mac’s GPU and there through Apple’s OpenGL (99.5% through SwiftShader, Chrome’s software renderer); what differed was edges and filtering, not where anything was. The lottery’s 49 balls took another path through the drum within the first second — as two builds of the plugin itself do: jptest with and without fused multiply-adds disagree as well — and drew the same numbers; a few of the shower’s pieces bounced differently. That comparison does not run again.',
     'Fixed Number, Seed, Segments, Balls and Draw are FF_TYPE_INTEGER in the plugin and number fields here, clamped to the declared ranges. Play and Shower Now are FF_TYPE_EVENT; each button sends the press and the release, 1 then 0, as the harness does. The About block (a text and four buttons) is declared by the plugin and left off this panel.',
     'SW Jackpot Over’s clip is the kit’s generated one, premultiplied, or your own image or video; its whole texture is used (ClipScale 1), where a host may pad it. The clip shows with Backdrop None, or on the reels with Symbols Clip; at the constructor’s defaults (Backdrop Dark) it is covered, as it is in Resolume.',
+    'The plugin draws into a framebuffer of the page’s, as into a host’s, and the page copies it to the canvas. SW Jackpot’s output is straight colour with alpha, as Resolume reads a source’s, so the copy premultiplies it (the canvas is premultiplied); SW Jackpot Over’s is premultiplied in and out, as Resolume’s effects are, and is copied as it is.',
     'Switching the Plugin dropdown is a new instance at that constructor’s defaults, as in Resolume; Symbols is shown as two rows of the same name because the effect’s list has one more element, Clip, and the kit’s dropdowns have a fixed list.',
     'The plugin has been played in Resolume Arena on a Mac (two plays) and checked in Arena on Windows (its README’s Status says exactly what was and was not). Its harness, jptest, renders the same classes headlessly and checks each game’s result against the one asked for, out of the pixels for the slots, roulette and the money wheel; that harness, not this page, is the reason to believe the results.',
   ],

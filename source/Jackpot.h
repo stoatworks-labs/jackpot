@@ -19,10 +19,13 @@
 
 #include <array>
 #include <atomic>
-#include <future>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace jackpot
@@ -44,6 +47,58 @@ struct Play
 	const Playback& Clock() const;
 	const Outcome& Result() const;
 	bool Idle() const;
+};
+
+/**
+    The planner's one worker thread: started by the first play that is planned
+    off the render thread (never by a constructor), it lives as long as the
+    plugin and is joined by its destructor.
+
+    Up to 0.2.0 every Play of the roulette, money wheel, craps and lottery
+    started a thread of its own (std::async), and a press while a spin was
+    still being planned left the old one running to its next cancellation poll
+    beside the new one: a thread per press, and thread creation -- which can
+    throw into the host's render call -- on every one. Now there is one, and
+    one job slot: a new job takes the place of one still queued and cancels the
+    one being planned, whose play is then dropped. The render thread never
+    waits on it; it takes a finished play when there is one.
+*/
+class PlanWorker
+{
+public:
+	/// A plan: the request is captured by value, and the job polls `cancel`.
+	using Job = std::function< Play( const std::atomic< bool >* cancel ) >;
+
+	PlanWorker() = default;
+	~PlanWorker();
+	PlanWorker( const PlanWorker& )            = delete;
+	PlanWorker& operator=( const PlanWorker& ) = delete;
+
+	/// Plan `job` on the worker, starting it if this is the first. Returns the
+	/// job's ticket, or 0 if there is no worker (the thread would not start):
+	/// plan on the caller's thread instead.
+	uint64_t Submit( Job job );
+	/// Drop whatever is queued or being planned.
+	void Cancel();
+	/// The play for `ticket`, if it has finished. Never waits for one.
+	bool Take( uint64_t ticket, Play& out );
+	/// Cancel, stop and join. Safe to call more than once.
+	void Stop();
+
+private:
+	void Run();
+
+	std::mutex mutex;
+	std::condition_variable wake;
+	std::thread thread;
+	std::atomic< bool > cancel { false };///< the job being planned: give up
+	bool stopping = false;
+	bool queued   = false;
+	Job job;
+	uint64_t queuedTicket = 0, nextTicket = 0;
+	bool done             = false;
+	uint64_t doneTicket   = 0;
+	Play result;
 };
 
 /**
@@ -101,6 +156,22 @@ public:
 	{
 		clockScale = scale;
 	}
+	/// Drive the wall clock the unit vote and the fallback read, in seconds
+	/// (negative: the real one), so a harness can send milliseconds as Resolume
+	/// does and have them voted on deterministically.
+	void SetWallClockForTest( double seconds )
+	{
+		wallOverride = seconds;
+	}
+	double ClockScale() const
+	{
+		return clockScale;
+	}
+	/// Draws taken as the last instant drawn again (preview, output, thumbnails).
+	int RepeatDrawsForTest() const
+	{
+		return repeatDraws;
+	}
 	/// 0 lit; 1 without lighting, glass or lamps; 2 the id picture (roulette:
 	/// the number painted where each ray lands; the money wheel: the segment).
 	void SetFlatForTest( int mode )
@@ -118,6 +189,11 @@ public:
 	int PlaysStarted() const
 	{
 		return playsStarted;
+	}
+	/// A play asked for and not yet showing (planning on the worker).
+	bool PlanPendingForTest() const
+	{
+		return pendingTicket != 0;
 	}
 	int RestsSeen() const
 	{
@@ -164,7 +240,7 @@ public:
 	}
 	const SymbolAtlas& CurrentSymbols() const
 	{
-		return symbols;
+		return SharedSymbols();
 	}
 	std::string FontFamily() const
 	{
@@ -197,7 +273,7 @@ public:
 	/// does before it draws (the offline checks of the Wheel File).
 	void TickForTest( double dt )
 	{
-		Tick( dt );
+		Tick( dt, false );
 	}
 	/// The money wheel's face as it stands now (the next play's).
 	std::shared_ptr< const wheel::Face > WheelFaceForTest() const
@@ -236,8 +312,9 @@ public:
 	}
 
 private:
-	void UpdateClock();
-	void Tick( double dt );
+	bool IsRepeatDraw( double wallNow );
+	void UpdateClock( double wallNow );
+	void Tick( double dt, bool repeat );
 	double PlayDuration() const;
 	void StartPlay();
 	void Relayout();
@@ -247,7 +324,6 @@ private:
 	void UploadSymbols();
 	void UpdateWheelFace();
 	void UploadLabels( const std::shared_ptr< const wheel::Face >& face );
-	void ReapAbandoned( bool wait );
 
 	slots::Request SlotsRequest() const;
 	roulette::Request RouletteRequest() const;
@@ -264,7 +340,8 @@ private:
 	void DrawWheel( ffglex::FFGLShader& shader, double t );
 	void DrawCraps( ffglex::FFGLShader& shader, double t, int width, int height );
 	void DrawLottery( ffglex::FFGLShader& shader, double t, int width, int height );
-	void DrawShower( int width, int height, GLint hostFbo );
+	void DrawShowerPieces( int width, int height, GLint hostFbo, const GLint* hostViewport );
+	void CompositeShower( int width, int height, GLint hostFbo, const GLint* hostViewport );
 
 	const bool isEffect;
 	float params[ PT_COUNT_ALL ] = {};
@@ -279,6 +356,9 @@ private:
 	//Time. Resolume has sent both seconds and milliseconds (see boreal).
 	double hostTime = -1.0, lastRawTime = -1.0, lastWallTime = -1.0, wallStart = -1.0;
 	double clockScale = 0.0;
+	double wallOverride = -1.0;
+	int repeatRun = 0, repeatDraws = 0;
+	bool counted = false;///< a draw has been counted (not taken as a repeat) yet
 	int secondsVotes = 0, millisVotes = 0;
 	double now = 0.0, lastNow = -1.0;
 	double clock = 0.0;///< seconds of plugin time, monotonic, frame-relative
@@ -302,10 +382,8 @@ private:
 	bool laidOut           = false;
 	int layoutGame         = -1;
 	float layoutKey[ 6 ]   = {};
-	std::future< Play > pending;
-	std::shared_ptr< std::atomic< bool > > pendingCancel;
-	std::vector< std::future< Play > > abandoned;
-	std::vector< std::shared_ptr< std::atomic< bool > > > abandonedCancel;
+	PlanWorker worker;
+	uint64_t pendingTicket = 0;///< the worker's job whose play is wanted next; 0 for none
 	TestFlags flags;
 	int flat = 0;
 
@@ -326,8 +404,7 @@ private:
 
 	//Text.
 	Typeface typeface;
-	GlyphAtlas atlas;
-	SymbolAtlas symbols;
+	GlyphAtlas atlas;///< the reel symbols' atlas is SharedSymbols(), painted once per process
 	bool fontDirty = true, atlasUploadDirty = true, symbolsUploadDirty = true;
 	bool fontNameSet = false;
 	std::string fontFilePath, fontName, resolvedFamily;

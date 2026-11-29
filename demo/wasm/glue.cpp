@@ -25,8 +25,10 @@
     Two choices here are the page's and not the plugin's, and the page says so:
 
       - `SetSynchronousForTest( true )`: the plugin plans roulette, the money
-        wheel, craps and the lottery on a worker thread (std::async) and starts
-        the play a frame or two after the press, back-dated to it. This module
+        wheel, craps and the lottery on a worker thread of its own (one for
+        the instance's life, started by the first such play, never by the
+        constructor) and starts the play a frame or two after the press,
+        back-dated to it. This module
         is built without threads, so it plans on the page's thread, as the
         plugin's own harness does, and the frame after a press waits for the
         planner. The slot machine plans on the render thread in the plugin too.

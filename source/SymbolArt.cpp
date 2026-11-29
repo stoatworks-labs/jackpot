@@ -367,6 +367,12 @@ SymbolAtlas PaintSymbols()
 	return atlas;
 }
 
+const SymbolAtlas& SharedSymbols()
+{
+	static const SymbolAtlas atlas = PaintSymbols();//once, thread-safe
+	return atlas;
+}
+
 void SymbolAtlas::At( int s, double u, double v, double out[ 4 ] ) const
 {
 	s            = std::clamp( s, 0, kColumns * kRows - 1 );

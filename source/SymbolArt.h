@@ -37,4 +37,11 @@ struct SymbolAtlas
 /// Paint every symbol. Deterministic: the same bytes on every machine.
 SymbolAtlas PaintSymbols();
 
+/// The atlas every instance uploads, painted once per process, the first time
+/// it is asked for (the first InitGL), and shared from then on. Up to 0.2.0
+/// every constructor painted its own: 2.4 MB and tens of milliseconds on the
+/// thread that instantiates a plugin, which Arena 7.29 runs beside another
+/// plugin's deinit (fleet host fact 5: a constructor takes microseconds).
+const SymbolAtlas& SharedSymbols();
+
 } // namespace jackpot
