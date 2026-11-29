@@ -3,6 +3,11 @@
 The why. `CLAUDE.md` is the command reference; `README.md` is for people who will
 use the plugin. This file is for whoever changes it next.
 
+Public at github.com/stoatworks-labs/jackpot, released at **v0.2.0** on 2026-10-15.
+**v0.2.1** adds fonts by name, Arena-native presets (ten, below) and the fixes under
+"Resolume's habits, found for v0.2.1". On macOS Resolume has only driven v0.2.1
+through its REST API (the presets); v0.2.1 on Windows: WINDOWS_PENDING.
+
 ## The idea
 
 Allan asked (2026-10-06) for "a new resolume plugin that recreates a one arm bandit,
@@ -50,7 +55,13 @@ painted; a die's S is a rotation of the solid onto itself.
     Typeface.*       polyhedral's font scan and SDF atlas, widened to capitals
     Shaders.*        one pass per game, the shower's instances, the composite;
                      shaders::Programs(), the one list
-    Jackpot.*        the plugin: parameters, clock, requests, uploads, draw
+    GLState.h        HostGLState: the host's GL state saved and given back round
+                     InitGL, ProcessOpenGL and DeInitGL (v0.2.1)
+    Jackpot.*        the plugin: parameters, clock, the repeat guard, requests,
+                     the PlanWorker thread, uploads, draw
+    ArenaPresets.*   the fleet kit's preset installer, vendored (v0.2.1)
+    presets/         arena.json (by hand), arena-schema.json (harvested),
+                     arena/**.xml (built by the kit, compiled in)
     tools/jptest     the harness
 
 ## Decisions
@@ -110,7 +121,8 @@ painted; a die's S is a rotation of the solid onto itself.
 - **No presets, no audio trigger, no history board, no pay table on screen** in
   0.1.0; the spec's out-of-scope list (cards, pachinko, OpenFX, browser demo, Arena
   gate) stands. (A browser demo came later, in the 2026-10-28 sweep: see "The browser
-  demo".)
+  demo". v0.2.1 adds ten presets in Resolume's own menu, still with no Preset control:
+  see "Arena-native presets".)
 
 ## Meeting Spin Time, honestly
 
@@ -403,6 +415,103 @@ The fixtures are in `tools/fixtures/` (`.gitattributes` keeps their bytes:
 `bom-crlf.txt` and `cp1252.txt` are what they are named). `showcase.txt` is
 `docs/wheel-file.png`'s.
 
+## Resolume's habits, found for v0.2.1
+
+The 2026-11-29 sweep checked the plugin against the fleet's list of what Resolume does
+to a plugin. Each of these was a real defect in 0.2.0, and each has a check that fails
+on 0.2.0's code (its numbers in brackets). They have no negative control in
+`--negative` (still 37); that failure is their proof.
+
+**Resolume reads a source's output as STRAIGHT alpha, an effect's as premultiplied.**
+`finish()` wrote the source premultiplied, as it does the Over, so on Backdrop None
+every part-covered pixel came out darker by its own coverage (`--alpha`: the slot
+machine 615 of 617, worst 0.21; the lottery 5,596 of 7,086, worst 0.37; a fading pile
+619 of 629, worst 0.30). The source now ends straight. **Anything drawn over the source
+must be combined in `finish()`, never blended on top**: no blend function turns a
+premultiplied piece over a straight pixel into a straight result. The shower's pieces
+go into their own buffer first (`DrawShowerPieces`), and the source's game pass composes
+them over the game in display values (`ShowerPieces` on unit 5, `ShowerOver` 1) before
+making it straight. The Over keeps its blended composite pass (`CompositeShower`,
+premultiplied, at Mix). `--alpha` (320×180, every game and a fading pile, Backdrop
+None) multiplies the source's colour by its alpha and compares that with the Over's
+output on a clear clip: no part-covered pixel more than 2/255 darker, worst difference
+under 1e-3, every alpha the same, no colour where alpha is 0.
+
+**The host's GL state wasn't given back.** Only ProcessOpenGL was guarded (boreal's
+`SavedGLState`), and not wholly: InitGL left the vertex array, the array buffer and
+unit 5 changed; after draws the program was 0 (`ScopedShaderBinding` resets rather
+than restores) and units 0–5 unbound, the host's framebuffer was bound for reading
+too, and the depth function, mask and clear depth were the shower's; and 8 of 9
+pictures drawn over a dirtied host differed from a clean context's (`--glstate`).
+**`HostGLState` (`GLState.h`) now wraps InitGL, ProcessOpenGL and DeInitGL**, and sets
+what the passes assume (no blend, depth test, scissor or culling, unit 0 active, no
+pixel buffer bound, rows packed). `--glstate` dirties the host's state, runs InitGL,
+ten draws (a pull, the lottery, a shower, a wheel of 12, a new font) and DeInitGL on
+both plugins, and compares every item and the pictures with a clean context's: nothing
+changes now. **Draw into `HostGLState::drawFramebuffer`**, the framebuffer bound when
+the plugin is called, **not `pgl->HostFBO`**. In Resolume they're the same; the demo
+passes 0 and binds a framebuffer of its own. (GL_PROGRAM_POINT_SIZE is still saved and
+restored, which the demo's shim relies on: see "The browser demo".)
+
+**Repeat draws moved things.** Resolume draws each instant two or more times (output,
+preview, thumbnails) at one SetTime. Until the unit was voted the plugin ran on the
+wall clock, which moves between two draws of one instant, so each repeat moved a pull
+on; and the shower stepped on every draw (`--clock`: 8 of 170 repeats moved the pull
+and drew another picture). **`IsRepeatDraw` runs before `UpdateClock`**: the fleet's
+guard, `kRepeatSeconds` 0.0005 and `kMaxRepeats` 8, on the host's number (before the
+unit is known, any change at all is a new instant) or, with no SetTime, the wall clock;
+past 8 in a row it's a stopped clock and every draw counts again. A repeat moves no
+clock, not `now` and not the readings the next step and vote are measured from.
+**`Tick` still runs on a repeat**, with no time, so a press or a new game between two
+draws is acted on at that instant, **but it skips the shower's update**: no step, no
+cull, and a Shower Now waits for the next counted draw. Every game is played back by
+time, so a repeat draws the same picture. verify.sh's "Repeat draws" films 300 frames
+of a jackpot and its shower at 160×90 in ms (`--host-ms`), once and `--repeat 3`, and
+`cmp`s them, for both plugins.
+
+**The clock could stay on the wall for good.** The unit vote compares the host's step
+with the wall clock's. Repeats counted as frames shortened the wall interval, so with
+repeats late in a frame (7.75 and 15.5 ms on) it never voted, and all 170 repeats moved
+the pull. The vote now runs between counted draws only, and `--clock` sees it settle by
+frame 4 on every host that sends time (ms, ms with late repeats, seconds); with no
+SetTime it stays on the wall, as it should. The switch frame passes no time
+(`lastNow = -1`), never a step across the two clocks. **The Rig forces seconds**
+(`SetClockScaleForTest(1)`), so no rendered check meets the vote or a repeat unless
+given `--host-ms` (SetTime in ms from 88,113,550, its wall clock paced with the frames
+by `SetWallClockForTest`, repeats 0.3 ms apart) and `--repeat N`; `--clock` sets up its
+own four hosts.
+
+**A thread per Play.** Each roulette, money wheel, craps or lottery Play started a
+`std::async`, a press during planning left the old thread running to its next
+cancellation poll, and thread creation, which can throw, ran inside the host's render
+call (`--worker`: 5 threads for five spins, 13 for eight presses on eight frames).
+**`PlanWorker`**: one thread an instance, started by the first play planned off the
+render thread, never by a constructor; one job slot, so a new Play replaces a queued
+job and cancels the running one, whose play `Take` refuses by ticket; joined by the
+destructor (0.7–1.8 ms mid-plan). A thread that won't start makes `Submit` return 0,
+and the play is planned on the render thread. The old `ReapAbandoned` and the kept
+futures are gone.
+
+**The constructor took 73–75 ms.** Each one painted the reel symbols' atlas (2.4 MB),
+and Arena 7.29 constructs one plugin while it deinitialises another on another thread.
+The atlas is now painted once per process, by the first InitGL (`SharedSymbols`), and
+every constructor after the first takes 0.02–0.03 ms; the first, which reads the
+installed fonts' names for the Font list once per process (307 families here), 11–12
+ms (0.2.0: 88). The log's folder was made by `mkdir -p` through `std::system()`, and a
+quote in the path ended the shell's quoting: no folder, no log. It's mkdir(2) one
+component at a time now. **Never call `diag::init` from the constructor**; InitGL's
+first line makes the folder. **`--construct` needs its own process**: it times the
+process's first `JackpotPlugin`, and any check run before it would have paid for the
+font scan (verify.sh runs each "Host facts" check separately). **Don't write that the
+constructor touches no disk**: it reads the font names, and inside Resolume it runs
+`installBundled`, which writes the presets and whose logger (`presetLog`) calls
+`diag::init` itself so the line isn't lost.
+
+Left on purpose: `DrawShowerPieces` and `DrawLottery` still build a vector a frame (up
+to 43 KB with the pool full, and about 9 KB); and one instance drawn at two sizes in
+turn while a shower falls would reallocate the shower's framebuffer on every draw. That
+hasn't been seen in Arena, nor looked for.
+
 ## The traps, in the order they cost time
 
 **The roulette contact read the wrong side of the surface.** `Profile()` took the
@@ -540,6 +649,18 @@ sweep). The worktree guard keys on the session's starting directory, so a bare
 - `--over-check`: 320×180 and 640×360; the only change is the round trip through
   linear (pow 2.2, then 1/2.2), measured 1.2×10⁻⁷, bound 10⁻⁵.
 - `--resize`, `--fonts`, `--state`: raster-independent.
+- `--alpha` (v0.2.1): 320×180. It compares two outputs of one driver (the source's
+  colour times its alpha against the Over's on a clear clip), so another rasteriser
+  moves both; the bound is 2/255 for darkening and 1e-3 overall, against 0.04–0.37 for
+  the fault.
+- `--glstate` (v0.2.1): state restoration is API, not raster; the pictures are
+  compared at 320×180 with a clean context's on the same driver, pixel for pixel.
+- `--clock`, `--worker` (v0.2.1): about time and threads; they render at 320×180 only
+  to drive the plugin. The clock's bounds are a frame (16.67 ms) and exact repeats.
+- `--construct` (v0.2.1): no GL. Its bounds are 1 ms for every constructor after the
+  first and 250 ms for the first, which pays for the font scan; that grows with the
+  machine's fonts (307 families here, 11–12 ms).
+- "Repeat draws" (verify.sh): byte for byte, one build against itself, at 160×90.
 - The Samples-2 edge test uses `fwidth`; another driver's quads may see different
   edges, which changes antialiasing, not any check (the readbacks run at one ray).
 
@@ -576,9 +697,15 @@ Light Angle, Tilt, and the effect's Clip symbols. Lines needs a file with more l
 segments (`eighty.txt` on 12) and Short File one with fewer (`three.txt` on 12). Every one is a control that belongs to another game or acts at another
 moment; none is live only by a side effect.
 
-## In Arena (2026-10-09)
+## In Arena (2026-10-09, 2026-11-29)
 
-Loaded into Resolume Arena 7.27.1 on macOS and driven by hand: both plugins register
+**v0.2.1, Arena 7.29 on macOS (2026-11-29), through its REST API only**: the kit's
+build of this release loaded; all ten presets were listed and recalled exactly
+(`arena_presets.py check`), and each was drawn there as a still for a contact sheet
+(`arena_presets.py shots`). Nothing else: no play, nothing watched moving, so the
+v0.2.1 fixes above are the harness's. v0.2.1 on Windows: WINDOWS_PENDING.
+
+Loaded into Resolume Arena 7.27.1 on macOS and driven by hand (v0.1.0): both plugins register
 (JP01 category 3, JP02 category 1), SW Jackpot renders in a clip, a slots Jackpot and a
 roulette spin land as asked, the shower falls, and the diag log is clean. One thing to
 know when driving Arena from a session: **an option row's button can light without the
@@ -610,10 +737,23 @@ shutter's integral; the pass line; the lottery's deal; free fall under drag, the
 tumble, energy at contact and Euler's disk; the pile clearing, staying on the table,
 never stalling the pool and leaving the table flat; Spin Time and Land On; the clip
 under the effect; fonts; the state between plays; Game and Play outside every group;
-wheel files (above), harness only.
+wheel files (above), harness only. From v0.2.1, also harness only: the source's
+straight alpha, the host's GL state given back, repeat draws changing nothing, the
+unit vote settling, one planner thread, constructors in hundredths of a millisecond
+and the log through a quoted path ("Resolume's habits, found for v0.2.1"); and the
+presets compiled in matching `presets/arena.json`, which Arena 7.29 then listed and
+recalled exactly.
 
-**The Font dropdown's element values are `FontValue`, not positions** (after
-v0.2.0). Arena saves an option as its element VALUE, keeps its own copy of every
+`tools/verify.sh` passes against a fresh universal build, its oxbow step and "Arena
+presets" step included. Its last run (after the presets went in, 2026-11-29) was a
+scratch copy that left out the x86_64 half of "Tables across builds": Rosetta on this
+Mac had stopped starting newly built x86_64 binaries, and the copy's "ok ... x86_64"
+line is an unchanged echo, not a comparison. The run before it, with every v0.2.1 fix
+in, passed the whole step, and `source/Geometry.cpp` and `tools/geodump` haven't
+changed since.
+
+**The Font dropdown's element values are `FontValue`, not positions** (v0.2.1,
+after v0.2.0). Arena saves an option as its element VALUE, keeps its own copy of every
 parameter and never reads back the Font Name the plugin fills in after a pick;
 Resolume ignores `FF_EVENT_FLAG_VALUE` (afterglow's AGENTS.md, "Presets"), so
 raising one would change nothing. With positions as values, as in v0.2.0, a picked
@@ -640,7 +780,9 @@ Assumed or chosen, not measured:
   right, checked against laws, never against filmed equipment.
 - The look of everything, and that a 15° view suits the shower.
 - That Resolume's `SetBeatInfo` bar phase is a usable downbeat (fleet-wide unknown).
-- That Arena's FFGL clock behaves as boreal measured it.
+- That Arena's FFGL clock behaves as boreal and the fleet measured it: milliseconds
+  (7.27.1 and 7.29), each instant drawn more than once. From v0.2.1 the harness sends time that
+  way (`--host-ms`, `--repeat`, `--clock`); v0.2.1's clock hasn't been watched in Arena.
 
 ## The browser demo (2026-10-28)
 
@@ -655,7 +797,11 @@ carry, because none of it was ported.
   Common, Shaders, Diag) plus the FFGL SDK's CFFGLPluginManager/CFFGLPlugin,
   FFGLLog, FFGLShader, FFGLScreenQuad and scoped bindings, built by
   `demo/tools/build-wasm.sh` at CMakeLists.txt's optimisation levels. Left out:
-  SourcePlugin.cpp and EffectPlugin.cpp. `-D__linux__` on the SDK includers only
+  SourcePlugin.cpp and EffectPlugin.cpp, and from v0.2.1 ArenaPresets.cpp, for which
+  the wasm links `demo/wasm/arena_presets_stub.cpp` (an `installBundled` that does
+  nothing: a browser has no Resolume preset folder); check_shaders.py leaves
+  ArenaPresets.cpp out of the manifest, as it does the two registrations.
+  `-D__linux__` on the SDK includers only
   (FFGLPlatform.h stops on any other platform). All eight programs of
   `shaders::Programs()` compile in WebGL2 as they are, after the kit's `port()`;
   nothing in the GLSL needed changing (checked on ANGLE Metal and SwiftShader).
@@ -667,7 +813,12 @@ carry, because none of it was ported.
   then applies `port()`) and glEnable/glDisable/glIsEnabled (GL_PROGRAM_POINT_SIZE,
   which GLState.h saves and restores, does not exist in WebGL2). Diag's log goes to
   the in-memory file system through its `POLYHEDRAL_LOG_DIR` override (the name
-  came with polyhedral's code).
+  came with polyhedral's code). From v0.2.1 `demo/plugin.js` gives the plugin a
+  framebuffer of the page's to draw into, as Resolume does (in emscripten's tables,
+  so `HostGLState`'s readback names it and its restore binds it back; the plugin
+  draws into that, not into `HostFBO`, which the page leaves 0), and a present pass
+  of the page's own copies it to the canvas: the source's straight output
+  premultiplied, as the canvas expects, the Over's as it is.
 - **What is not the plugin, and the page says so**: no threads, so
   `SetSynchronousForTest(true)` plans on the page's thread and the frame after a
   press waits (the status line prints how long: in Chrome on this Mac, shared with
@@ -696,14 +847,74 @@ carry, because none of it was ported.
   second (warp 2.05 here; jptest 2.24 fused, 2.12 unfused: the plugin's own two
   builds disagree too) and drew the same six; the shower's spray differed in a few
   pieces (0.06% of pixels by frame 149 on Metal). That is AGENTS.md's "trajectories
-  are not promised identical across architectures", measured.
+  are not promised identical across architectures", measured. That comparison was of
+  v0.2.0's code (2026-10-28); v0.2.1 rebuilt the .wasm (the alpha, the clock, the
+  worker, the stub) and changed how the page presents a frame.
+
+## Arena-native presets (v0.2.1)
+
+Ten presets in Resolume's own preset menu, written by the fleet kit
+(`~/Projects/infrastructure/stoatworks-backend/resolume-presets/`), all Arena-only:
+there's no Preset control. SW Jackpot (`presets/arena/Sources/SW Jackpot/`): Classic
+Casino (Felt, the default green and red, a fountain of chips on a win), High Roller
+Gold (Dark, gold, Lights 1, Sevens and Bars, a pour of big coins on a win), Midnight
+Blue (navy Felt, silver-blue, Lights 0.5, Light Angle 0.625 and Tilt 0.7, a rain of
+chips on a jackpot), Cash Rain Overlay (Backdrop None, Display off, a rain of coins
+Always, Pile off) and Neon Burst (Dark, magenta, teal felt, Lights 1, Light Angle
+0.25, a burst of mixed pieces on a win). SW Jackpot Over (`presets/arena/Video
+Effects/SW Jackpot Over/`): Table Over Clip, Clip Jackpot (Symbols on Clip, Dark,
+gold, a burst of coins on a jackpot), Cash Rain Over, Gold Shower Over and Neon Over,
+the Over's versions of the same looks. One ledger, keyed `JP01`, for both: the two
+plugins share `jackpot_core`, so `arena_presets_embed(jackpot_core … JP01)` compiles
+all ten into each, and the first instance in a process installs both folders.
+
+- **There is no Preset control, so `presets/arena.json` is written by hand.** Edit
+  it, then run
+  `python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build <worktree>`,
+  which writes `presets/arena/**.xml`. `cmake/ArenaPresets.cmake` compiles that in,
+  so commit both: the build needs nothing but CMake. verify.sh's "Arena presets" step
+  runs the kit's `build . --check` and fails if the XML is stale; it is skipped
+  loudly when the kit is missing (`ARENA_PRESETS_KIT` overrides the path).
+- **They set the look and leave the game and the show alone.** Set: Backdrop, Felt
+  and Accent colours, Lights, Display, Light Angle, Tilt, Symbols and the shower
+  (Shower, Pattern, Pieces, Amount, Piece Size, Pile). `keep`: Game, Spin Time, Land
+  On, Result, Fixed Number, Seed, Auto Play, Interval; the rules (Reels, Strip, Wheel,
+  Segments, Lines, Short File, Balls, Draw); the feel (Blur, Reel Bounce, Rotor Speed,
+  Deflectors, Clapper, Pyramids, Puck, Air); Font (fonts differ between machines);
+  Zoom; and on the Over, Mix and Opacity (Arena's own). Wheel File, Font File and Font
+  Name are never carried: Arena keeps no file or text in a preset. A control a preset
+  doesn't name goes back to its default (Felt Colour in the presets that don't set
+  it).
+- What a reader should be told: Symbols only shows on the slot machine; Display is the
+  banner and the result board, so the Cash Rain presets look like the others at idle;
+  Light Angle and Tilt don't show on the 2D games.
+- **Choices are written by option NAME** ("Sevens and Bars", "On Jackpot", "Clip"),
+  looked up in `presets/arena-schema.json`'s stored values, never by position. Clip
+  is only in the Over's Symbols.
+- **Against a running Arena:** `arena_presets.py harvest <worktree>` re-reads the
+  control list into `presets/arena-schema.json` (redo it when a control changes);
+  `check` and `shots` need Arena restarted on the new build, because it reads the
+  preset folder once, at startup.
+- **The install:** the constructor calls `installBundled` once per process, only
+  inside Arena or Avenue. It replaces only a preset it wrote and the user hasn't
+  edited, never deletes one, and puts a whole plugin's set back when its folder is
+  gone, so a renamed or dropped preset stays on users' disks: keep the names stable.
+  `STOATWORKS_ARENA_PRESETS=off` stops it. `source/ArenaPresets.{h,cpp}` and
+  `cmake/ArenaPresets.cmake` are vendored by the kit's `sync.sh`: fix the master,
+  never here.
+- Names are file names: Arena drops commas from a listed name, and the kit's `build`
+  refuses one.
+- In Arena 7.29 on macOS all ten were listed, recalled exactly and drawn as stills,
+  never watched moving.
 
 ## Not done
 
-In Resolume only on this Mac, two plays (README "Status"); no OpenFX port or
-presets. The browser demo (above) runs this code in a browser, not in a host. The 0.1.1 fixes (the pile, jackpot#3; Play at the top, jackpot#2)
+In Resolume only on this Mac, two plays (README "Status"), and v0.2.1 in Arena 7.29
+through REST only (the presets listed, recalled and drawn as stills); its fixes are
+proven by the harness, not in Resolume. v0.2.1 on Windows: WINDOWS_PENDING. No OpenFX
+port, no Preset control (the ten presets are Arena-only). The browser demo (above) runs this code in a browser, not in a host. The 0.1.1 fixes (the pile, jackpot#3; Play at the top, jackpot#2)
 are measured by the harness. The pile was also run in Resolume Arena 7.27.1 on Windows (software rendering, a build of the 0.1.1 code made with MSVC on the lab machine, 2026-10-12):
 Shower Only on Always, chips then coins, the chips gone about 14 s after the switch, the floor
 clear 15 s after Shower Off, the shower still falling. Play outside the closed Game group has not
-been looked at (a firewall prompt sat over the panel). The workflows exist and have never run (there is no GitHub repo); turn
-them on only if the repo is public.
+been looked at (a firewall prompt sat over the panel). The repo is public (stoatworks-labs/jackpot), so its workflows run
+on GitHub's free minutes; release builds are dispatched there.

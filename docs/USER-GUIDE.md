@@ -14,9 +14,12 @@ casino where the house does as it's told.
 *Three sevens on the line, the banner, the meters counting the win in, and the shower a jackpot
 sets off. Rendered by the plugin's offline harness rather than captured from Resolume.*
 
-> **Before you rely on this:** released at **v0.2.0**, and still early days. It's been loaded
+> **Before you rely on this:** this is **v0.2.1**, and it's still early days. v0.1.0 was loaded
 > into Resolume Arena 7.27.1 on a Mac and played there: a slot jackpot and a roulette spin, each
-> landing as asked, with the shower. On Windows, both plugins load, register and render in
+> landing as asked, with the shower. v0.2.1 has been loaded into Arena 7.29 on a Mac through
+> Arena's REST API, which listed its ten presets, recalled each exactly and drew each as a
+> still, never watched moving; the v0.2.1 fixes are proven by the harness, not in Resolume.
+> v0.2.1 on Windows: WINDOWS_PENDING. On Windows, v0.2.0's plugins load, register and render in
 > Resolume Arena 7.27.1, with every control as declared, on a machine with software rendering
 > and no GPU; the money wheel was played there (below), no other game. Everything else is measured by a harness that drives
 > the real plugin classes in a headless GL context. Every number of both roulette wheels, every
@@ -72,6 +75,10 @@ info** → **Run anyway**.
 - **SW Jackpot** (a source) draws the game on its own. With **Backdrop** on *Dark* (the default)
   it stands in a dark room with the casino's lights out of focus behind it; *Felt* puts it on a
   green table; *None* draws nothing behind the game, so it goes over whatever's underneath.
+  From v0.2.1 the edges of the wheels, balls, chips and lettering sit cleanly on what's
+  underneath: SW Jackpot now hands Resolume its picture with straight alpha, the way Resolume
+  reads a source. Before, every part-covered edge came out darker by its own coverage, a dark
+  fringe round everything.
 - **SW Jackpot Over** (an effect) draws it over the clip it's on. Its **Symbols** list has one
   more entry, **Clip**, which puts the clip itself on the slot machine's reels where the seven
   would be.
@@ -396,14 +403,14 @@ with its age, within about twelve seconds. The twelve seconds are fixed, not a c
 - **Display:** the slot machine's banner and the other games' result board, on or off.
 - **Font**, **Font File**, **Font Name:** the type on the meters, the banner, the layout and the
   numbers: *Built-in* (the same on every machine), any installed font, or a font file. **Fonts
-  travel by name, from the next release:** the list's position means a different font on another
+  travel by name, from v0.2.1:** the list's position means a different font on another
   computer, so each family in it carries a number made from its name instead, and that number is
   what Arena saves. On a machine without the font the text uses the built-in face, and the
   composition keeps the choice for one that has it. A name typed into Font Name is saved too, and
   wins over the list when the composition opens, so once you've typed one, change font by typing
   another. **In v0.2.0 a picked font is saved as its position**, and Arena never reads back the
   name Jackpot writes into Font Name: with v0.2.0, type the name for a composition that's going
-  anywhere. A composition saved by v0.2.0 or earlier opens in the next release just as it did,
+  anywhere. A composition saved by v0.2.0 or earlier opens in v0.2.1 just as it did,
   the position read the old way, though Arena's list shows nothing picked for it. Pick the font
   again and save, and from then on it travels by name.
 - **Light Angle:** where the key light comes from, round the scene (roulette, craps, the lottery
@@ -417,10 +424,74 @@ with its age, within about twelve seconds. The twelve seconds are fixed, not a c
 ## SW Jackpot Over
 
 Everything above, over the clip. **Mix** fades between the clip alone (0) and the clip with the
-game (1). Where the game draws nothing the clip comes through untouched, alpha and all.
+game (1). Where the game draws nothing the clip comes through untouched, alpha and all. The
+effect takes its clip premultiplied and hands it back premultiplied, as Resolume expects of an
+effect, so v0.2.1's alpha change to SW Jackpot doesn't touch it.
 
 **Symbols: Clip** puts the clip on the slot machine's reels in place of the seven, so a jackpot is
 three of your clip.
+
+---
+
+## Presets in Resolume's preset menu
+
+From v0.2.1, Resolume's own preset menu, the dropdown at the top of the panel, has five presets
+for SW Jackpot (under Sources) and five for SW Jackpot Over (under Video Effects). Jackpot has no
+Preset control of its own, so all ten are Arena-only. They change the look: the backdrop, the
+colours, the lamps, the banner and board, and the shower. They leave the game and the show alone.
+
+**SW Jackpot:**
+
+- **Classic Casino**: on the *Felt* backdrop, a green table, the red cabinet, the lamps as they
+  come, and a *Fountain* of *Chips* *On Win*, piling up.
+- **High Roller Gold**: the *Dark* room, a gold cabinet, a wine-red felt (on the craps layout),
+  **Lights** full up, the *Sevens and Bars* reels, and a heavy *Pour* of big *Coins* *On Win*,
+  piling up.
+- **Midnight Blue**: on *Felt*, a navy table, a silver-blue cabinet, **Lights** at half, the key
+  light moved round and the camera higher (**Light Angle** and **Tilt**), and a light *Rain* of
+  *Chips* *On Jackpot* only.
+- **Cash Rain Overlay**: Backdrop *None*, for laying over other layers, **Display** off, and a
+  steady *Rain* of smaller *Coins* *Always*, with **Pile** off, so they fall out of the frame.
+- **Neon Burst**: the *Dark* room, a magenta cabinet, a teal felt, **Lights** full up, the key
+  light moved round, and a big *Burst* of small *Mixed* chips and coins *On Win*, piling up.
+
+**SW Jackpot Over:**
+
+- **Table Over Clip**: the game straight over your clip (Backdrop *None*), the red cabinet, the
+  lamps as they come, and a *Fountain* of *Chips* *On Win*, piling up.
+- **Clip Jackpot**: **Symbols** on *Clip*, so your clip is on a reel where the seven would be, the
+  *Dark* room, a gold cabinet, and a *Burst* of *Coins* *On Jackpot* only, piling up.
+- **Cash Rain Over**: Cash Rain Overlay over your clip: **Display** off and a steady *Rain* of
+  smaller *Coins* *Always*, falling out of the frame.
+- **Gold Shower Over**: the game over your clip, a gold cabinet, **Lights** full up, and a heavy
+  *Pour* of big *Coins* *On Win*, piling up.
+- **Neon Over**: the game over your clip, a magenta cabinet, and a big *Burst* of small *Mixed*
+  chips and coins *On Win*, piling up.
+
+`presets/arena.json`, in the source, has the exact names and values; the sections above say what
+each control does. A control a preset doesn't name goes back to its default, **Felt Colour** for
+one in the presets that don't set it. Some controls only show in some games: **Symbols** only on
+the slot machine; **Felt Colour** on the *Felt* backdrop and the craps layout; **Accent Colour** on
+the slot machine's cabinet and the money wheel's rim; **Light Angle** and **Tilt** not on the slot
+machine or the money wheel. **Display** is the win banner and the result board, so the two Cash
+Rain presets, which switch it off, look like the others until something lands.
+
+They leave alone **Game**, **Spin Time**, **Land On**, **Result**, **Fixed Number**, **Seed**,
+**Auto Play** and **Interval**; the games' rules (**Reels**, **Strip**, **Wheel**, **Segments**,
+**Lines**, **Short File**, **Balls**, **Draw**); the physical feel (**Blur**, **Reel Bounce**,
+**Rotor Speed**, **Deflectors**, **Clapper**, **Pyramids**, **Puck**, **Air**); **Font**, because
+fonts differ between machines; **Zoom**; and on the Over, **Mix** and Arena's own Opacity. **Wheel
+File**, **Font File** and **Font Name** aren't in them either: Arena keeps no file or text in a
+preset.
+
+There's nothing to install. The first time Arena or Avenue loads Jackpot, it writes them into
+`Documents/Resolume Arena/Presets/Sources/SW Jackpot/` and
+`Documents/Resolume Arena/Presets/Video Effects/SW Jackpot Over/` (Avenue's own folders in
+Avenue) before Resolume reads those folders, so they're there on the first launch. Loaded anywhere
+but Resolume, it writes nothing. Jackpot only replaces a preset it wrote and you haven't changed:
+edit one and yours stays, delete one and it stays gone. Delete the whole `SW Jackpot` or `SW
+Jackpot Over` folder to get that plugin's presets back, or set the environment variable
+`STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
 
 ---
 
@@ -445,7 +516,14 @@ The games move on the host's clock, so a paused composition freezes a play. A st
 the host's clock, or a jump forward of more than a quarter of a second (a clip trigger or a
 scrub), passes no time, and the play carries on from where it was. For the first few frames after
 it loads, the plugin runs on its own steady clock while it works out whether the host counts time
-in seconds or milliseconds.
+in seconds or milliseconds. From v0.2.1 it always settles that and switches to the host's clock.
+Before, depending on when Resolume's extra draws (below) fell in a frame, it could fail to decide
+and stay on its own clock for good.
+
+Resolume draws each frame more than once, for its preview, its output and its thumbnails, at the
+same time. From v0.2.1 only the first draw of a moment moves anything; the others show the same
+frame. Before, each extra draw moved things on a little: a spin crept ahead in its first frames,
+and a falling shower moved on.
 
 ---
 
@@ -490,6 +568,20 @@ built-in face, and the composition still holds your choice for a machine that ha
 font picked from the list is saved as its place in the list, which holds a different font over
 there: type the family into Font Name and save the composition again.
 
+**There's a dark fringe round the game over another layer.** From v0.2.1 there shouldn't be, with
+SW Jackpot on Backdrop *None*: it used to hand Resolume premultiplied colour where Resolume reads a
+source's as straight, which darkened every soft edge. If you still see it, it's a bug worth
+reporting, with the host and version.
+
+**The preview and the output show different frames.** From v0.2.1 they shouldn't. Resolume draws
+the same moment again for the preview, the output and a thumbnail, and each of those used to move
+a spin or the shower on. If you still see it, it's a bug worth reporting.
+
+**Resolume stalls for a moment when you add Jackpot.** From v0.2.1 it shouldn't: each new instance
+used to take about 70 ms to create, and now takes a fraction of a millisecond. The first one in a
+session still reads your installed fonts' names for the Font list, about a hundredth of a second,
+and inside Resolume puts the presets in place if they aren't there yet.
+
 **My wheel file didn't take.** The wheel shows the Big Six when the file is
 missing, isn't text or is empty, and the log says which. If you've edited the file since, choose it
 again: it's read when it's chosen. A segment that comes out blank had nothing the type can print
@@ -506,11 +598,18 @@ Windows  %LOCALAPPDATA%\jackpot\logs\jackpot.YYYY-MM-DD.log
 It records the GL vendor, renderer and version at load, a shader that failed, the font in use (and
 a named font that isn't installed), a wheel file read or refused (and why), and every play: the
 game, its result, and how much it was slowed or sped up; on a file's wheel, the line it landed on,
-and when nothing on the wheel fitted the Result.
+and when nothing on the wheel fitted the Result. From v0.2.1 the folder and the file are made with
+the first line logged, when the plugin first sets up its graphics (or when it writes the presets
+inside Resolume), and on macOS an apostrophe or other quote in your home folder's name no longer
+stops the log being written.
 
 ---
 
 ## What is verified, and what is assumed
+
+**In Resolume Arena 7.29 on a Mac** (v0.2.1), only through Arena's REST API: both plugins load,
+and all ten presets in Resolume's menu are listed, each recalls exactly the values it should, read
+back through the API, and each was drawn there as a still. None was watched moving.
 
 **In Resolume Arena 7.27.1 on a Mac** (v0.1.0): both plugins load and register; SW Jackpot in a
 clip shows every control; a slot Jackpot and a roulette spin landed as asked, with the shower and
@@ -518,9 +617,10 @@ the result board.
 
 **In Resolume Arena 7.27.1 on Windows** (software rendering, no GPU): both plugins load and
 register, every control is as declared, both render with a font loaded from file, and Resolume's
-log stays clean. Every control that can change the picture without a play was seen doing so
-(25 on SW Jackpot, 27 on SW Jackpot Over). No play was pressed there, so the games themselves
-haven't run on Windows.
+log stays clean (2026-10-15, an MSVC build of the v0.2.0 code). Every control that can change
+the picture without a play was seen doing so (28 on SW Jackpot, 30 on SW Jackpot Over). The
+gate presses no play, and of the games only the money wheel has been spun there by hand.
+v0.2.1 on Windows: WINDOWS_PENDING.
 
 **Measured**, on an M4 Max under macOS, by the offline harness driving the real plugin classes:
 every reel at rest exactly on its stop, every Result honoured and the pay table as written above;
@@ -546,14 +646,29 @@ marked segments winning; equal segments, and every label and symbol inside its o
 pixels; and at the defaults, every frame of every game the same as v0.1.1's to the byte. In Resolume Arena
 on Windows they did what the box at the top describes; not yet on a Mac.
 
+**The v0.2.1 fixes**, measured by the same harness doing what Resolume does to a plugin: on
+Backdrop *None*, no part-covered pixel of any game or of a fading pile darkened by its own
+coverage (v0.2.0 darkened most of them, by up to 0.37); Resolume's drawing state handed back
+unchanged from loading, ten draws and removal, and the picture drawn over it the same as on a
+clean one; each moment drawn three times, in Resolume's milliseconds, with no extra draw moving a
+spin or the shower, the switch to the host's clock always made, and 300 frames of a jackpot and
+its shower drawn three times a moment identical to the byte to the same frames drawn once, for
+both plugins; one planning thread an instance, however many plays; and every instance after the
+first created in hundredths of a millisecond, with the log written through a folder name with
+quotes in it. The presets compiled into the plugin are checked against their list.
+
 **Assumed, or not verified:**
 
 - **Two plays in one Resolume on one Mac, and money-wheel spins on Windows.** The Over effect,
   craps and the lottery, Land On against Resolume's tempo, and a saved composition's restore
   haven't been tried in a host, and nor has any other play on Windows, or a GPU there.
+- **The v0.2.1 fixes are proven by the harness, not in Resolume.** Arena 7.29 on a Mac has only
+  loaded v0.2.1, recalled its presets and drawn them as stills.
+  v0.2.1 on Windows: WINDOWS_PENDING.
 - **Fonts travelling by name rests on Knockout's test, not Jackpot's.** Knockout gives its fonts
   the same numbers, and Arena 7.28.1 on a Mac saved one and reopened it on a different set of
-  fonts as the same family. Jackpot's own build of it hasn't been in Arena yet.
+  fonts as the same family. A font saved and reopened in Arena hasn't been tried with Jackpot's
+  own build.
 - **Play's place at the top of the panel (v0.1.1)** is measured only by the harness. That Resolume
   draws Game and Play outside the groups follows from how it groups parameters; I haven't looked
   at it. The pile's clearing was run in Resolume Arena 7.27.1 on Windows (software rendering, a build of the 0.1.1 code made with MSVC on the lab machine, 2026-10-12), with Shower Only, not after a game.
@@ -567,7 +682,10 @@ on Windows they did what the box at the top describes; not yet on a Mac.
 - **The same seed gives the same results everywhere**, because they come from the plugin's own
   random numbers or your bet. The motion itself may differ between a Mac and a Windows machine.
 - **The inspector shows slider positions**, not seconds or degrees. This guide gives the ranges.
-- **No OpenFX version, no presets.**
+- **One instance drawn at two sizes in turn while a shower falls** would remake the shower's buffer on
+  every draw, which costs time. Whether Resolume ever draws an instance like that hasn't been
+  checked.
+- **No OpenFX version, and no Preset control**: the ten presets are only in Resolume's own menu.
 
 ---
 
