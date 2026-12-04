@@ -5,7 +5,7 @@
 > **Resolume Arena 7.27.1 on macOS** and played there (v0.1.0). v0.2.1 has been loaded into
 > Arena 7.29 on the Mac through its REST API, which listed and recalled its ten presets and drew
 > each as a still, and no more than that. v0.2.0 passes the fleet's Arena checks on Windows;
-> v0.2.1 on Windows: WINDOWS_PENDING. Everything else is measured by an offline harness that
+> v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File). Everything else is measured by an offline harness that
 > drives the real plugin code without a host. The full rundown, and the list of things I haven't
 > tried yet, is under [Status](#status).
 
@@ -391,7 +391,7 @@ were inconclusive. The 16 that act only on a play
 (Spin Time, Land On, Result, Fixed Number, Seed, Strip, Blur, Reel Bounce, Rotor
 Speed, Clapper, the lottery's Balls, Draw and Air, Display, Auto Play and Interval)
 were not measured there. Software rendering says nothing about a GPU or about speed.
-v0.2.1 on Windows: WINDOWS_PENDING.
+v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File).
 
 What's measured, on this Mac:
 
@@ -451,7 +451,7 @@ What **isn't** verified yet:
   Mac loaded it, recalled the presets and drew stills; the alpha, the repeat draws, the clock
   switch, the GL state, the planner thread and the quicker constructor are proven by the
   harness against what Resolume does, not watched in Resolume.
-  v0.2.1 on Windows: WINDOWS_PENDING.
+  v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File).
 - **Wheel files haven't been in Resolume on a Mac**, only in Arena on Windows, on software
   rendering. Nor have I reopened a saved composition with the renumbered controls: Arena
   stores values by name, so it should restore them, but I haven't watched it do so.

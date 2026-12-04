@@ -19,7 +19,7 @@ sets off. Rendered by the plugin's offline harness rather than captured from Res
 > landing as asked, with the shower. v0.2.1 has been loaded into Arena 7.29 on a Mac through
 > Arena's REST API, which listed its ten presets, recalled each exactly and drew each as a
 > still, never watched moving; the v0.2.1 fixes are proven by the harness, not in Resolume.
-> v0.2.1 on Windows: WINDOWS_PENDING. On Windows, v0.2.0's plugins load, register and render in
+> v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File). On Windows, v0.2.0's plugins load, register and render in
 > Resolume Arena 7.27.1, with every control as declared, on a machine with software rendering
 > and no GPU; the money wheel was played there (below), no other game. Everything else is measured by a harness that drives
 > the real plugin classes in a headless GL context. Every number of both roulette wheels, every
@@ -620,7 +620,7 @@ register, every control is as declared, both render with a font loaded from file
 log stays clean (2026-10-15, an MSVC build of the v0.2.0 code). Every control that can change
 the picture without a play was seen doing so (28 on SW Jackpot, 30 on SW Jackpot Over). The
 gate presses no play, and of the games only the money wheel has been spun there by hand.
-v0.2.1 on Windows: WINDOWS_PENDING.
+v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File).
 
 **Measured**, on an M4 Max under macOS, by the offline harness driving the real plugin classes:
 every reel at rest exactly on its stop, every Result honoured and the pay table as written above;
@@ -664,7 +664,7 @@ quotes in it. The presets compiled into the plugin are checked against their lis
   haven't been tried in a host, and nor has any other play on Windows, or a GPU there.
 - **The v0.2.1 fixes are proven by the harness, not in Resolume.** Arena 7.29 on a Mac has only
   loaded v0.2.1, recalled its presets and drawn them as stills.
-  v0.2.1 on Windows: WINDOWS_PENDING.
+  v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File).
 - **Fonts travelling by name rests on Knockout's test, not Jackpot's.** Knockout gives its fonts
   the same numbers, and Arena 7.28.1 on a Mac saved one and reopened it on a different set of
   fonts as the same family. A font saved and reopened in Arena hasn't been tried with Jackpot's

@@ -6,7 +6,7 @@ use the plugin. This file is for whoever changes it next.
 Public at github.com/stoatworks-labs/jackpot, released at **v0.2.0** on 2026-10-15.
 **v0.2.1** adds fonts by name, Arena-native presets (ten, below) and the fixes under
 "Resolume's habits, found for v0.2.1". On macOS Resolume has only driven v0.2.1
-through its REST API (the presets); v0.2.1 on Windows: WINDOWS_PENDING.
+through its REST API (the presets); v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File).
 
 ## The idea
 
@@ -703,7 +703,7 @@ moment; none is live only by a side effect.
 build of this release loaded; all ten presets were listed and recalled exactly
 (`arena_presets.py check`), and each was drawn there as a still for a contact sheet
 (`arena_presets.py shots`). Nothing else: no play, nothing watched moving, so the
-v0.2.1 fixes above are the harness's. v0.2.1 on Windows: WINDOWS_PENDING.
+v0.2.1 fixes above are the harness's. v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File).
 
 Loaded into Resolume Arena 7.27.1 on macOS and driven by hand (v0.1.0): both plugins register
 (JP01 category 3, JP02 category 1), SW Jackpot renders in a clip, a slots Jackpot and a
@@ -911,7 +911,7 @@ all ten into each, and the first instance in a process installs both folders.
 
 In Resolume only on this Mac, two plays (README "Status"), and v0.2.1 in Arena 7.29
 through REST only (the presets listed, recalled and drawn as stills); its fixes are
-proven by the harness, not in Resolume. v0.2.1 on Windows: WINDOWS_PENDING. No OpenFX
+proven by the harness, not in Resolume. v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File). No OpenFX
 port, no Preset control (the ten presets are Arena-only). The browser demo (above) runs this code in a browser, not in a host. The 0.1.1 fixes (the pile, jackpot#3; Play at the top, jackpot#2)
 are measured by the harness. The pile was also run in Resolume Arena 7.27.1 on Windows (software rendering, a build of the 0.1.1 code made with MSVC on the lab machine, 2026-10-12):
 Shower Only on Always, chips then coins, the chips gone about 14 s after the switch, the floor

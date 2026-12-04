@@ -238,7 +238,7 @@ shader's mirrored constants, or the harness's readbacks.
   Arena-only). v0.2.1 in Arena 7.29 on this Mac only through REST (2026-11-29): loaded,
   all ten presets listed and recalled exactly (`arena_presets.py check`) and drawn as
   stills for a contact sheet (`shots`), never watched moving; its fixes are the
-  harness's. v0.2.1 on Windows: WINDOWS_PENDING. The browser demo runs this code
+  harness's. v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded both plugins with every control as declared and listed and recalled all 10 presets exactly; the gate passed 13 checks and failed none (2 skipped), though the gate couldn't exercise the controls (nothing loaded into Wheel File, Font File). The browser demo runs this code
   in WebGL2, not in Resolume, and verifies nothing about a host. The 0.1.1 pile fix
   (jackpot#3) was run in Arena on Windows, 2026-10-12 (Shower Only); Play's place (jackpot#2) has not been looked at.
 - **Left on purpose:** DrawShowerPieces and DrawLottery still allocate a vector a frame
