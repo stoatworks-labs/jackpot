@@ -36,15 +36,15 @@ a read of [what the page itself says it doesn't reproduce](https://jackpot-demo.
 
 ## Download
 
-**[v0.2.0](https://github.com/stoatworks-labs/jackpot/releases/tag/v0.2.0)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.2.1](https://github.com/stoatworks-labs/jackpot/releases/tag/v0.2.1)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`jackpot-0.2.0-macos-universal.dmg`](https://github.com/stoatworks-labs/jackpot/releases/download/v0.2.0/jackpot-0.2.0-macos-universal.dmg) | 1.6 MB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`jackpot-macos-universal.zip`](https://github.com/stoatworks-labs/jackpot/releases/latest/download/jackpot-macos-universal.zip) | 1.4 MB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`jackpot-0.2.1-macos-universal.dmg`](https://github.com/stoatworks-labs/jackpot/releases/download/v0.2.1/jackpot-0.2.1-macos-universal.dmg) | 1.6 MB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`jackpot-macos-universal.zip`](https://github.com/stoatworks-labs/jackpot/releases/latest/download/jackpot-macos-universal.zip) | 1.5 MB |
 
 </details>
 
@@ -53,8 +53,8 @@ a read of [what the page itself says it doesn't reproduce](https://jackpot-demo.
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`jackpot-0.2.0-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/jackpot/releases/download/v0.2.0/jackpot-0.2.0-windows-x86_64-setup.exe) | 447 KB |
-| x64 · .zip archive | [`jackpot-windows-x86_64.zip`](https://github.com/stoatworks-labs/jackpot/releases/latest/download/jackpot-windows-x86_64.zip) | 734 KB |
+| x64 · .exe installer | [`jackpot-0.2.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/jackpot/releases/download/v0.2.1/jackpot-0.2.1-windows-x86_64-setup.exe) | 481 KB |
+| x64 · .zip archive | [`jackpot-windows-x86_64.zip`](https://github.com/stoatworks-labs/jackpot/releases/latest/download/jackpot-windows-x86_64.zip) | 757 KB |
 
 </details>
 
